@@ -37,21 +37,23 @@ This contract applies to the physical KY-018, KY-032, and KY-019 modules verifie
 
 ### Pinout and control-side power
 
-| Module | Module Pin | NUCLEO-F411RE Connection | CubeMX Configuration | Electrical Behavior | Status |
+| Module | Module Pin | NUCLEO-F411RE Connection | CubeMX Configuration | Electrical Behavior | Issue #1 Verification |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **KY-018 (LDR)** | `S` (Signal) | `PA0` (`CN8 A0`) | `ADC1_IN0`, analog, no pull | Analog input; STM32-facing signal must remain within 0–3.3 V | `Bench-confirmed` |
-| | `+` (VCC) | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Bench-confirmed` |
-| | `-` (GND) | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Bench-confirmed` |
-| **KY-032 (IR)** | `OUT` | `PA1` (`CN8 A1`) | GPIO input, pull-up | Active-LOW: `0` = Obstacle Presence, `1` = clear; signal must not exceed 3.3 V | `Bench-confirmed` |
-| | `EN` | No STM32 connection | Hardware enable | `EN` jumper installed; sensor remains continuously enabled | `Bench-confirmed` |
-| | `VCC` | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Bench-confirmed` |
-| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Bench-confirmed` |
-| **KY-019 (Relay)** | `IN` | `PA4` (`CN8 A2`) | GPIO output, push-pull, no pull, low speed; initial output LOW | Active-HIGH: `1` = energized, `0` = de-energized; STM32 drives 0/3.3 V | `Bench-confirmed` |
-| | `VCC` | `+5V` (`CN6 pin 5`) | Power | 5 V relay-coil supply from the USB-powered NUCLEO | `Bench-confirmed` |
-| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Bench-confirmed` |
-| **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Confirmed` |
-| | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Confirmed` |
-| | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Confirmed` |
+| **KY-018 (LDR)** | `S` (Signal) | `PA0` (`CN8 A0`) | `ADC1_IN0`, analog, no pull | Analog input; STM32-facing signal must remain within 0–3.3 V | `Tested; PR record pending` |
+| | `+` (VCC) | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Tested; PR record pending` |
+| | `-` (GND) | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Tested; PR record pending` |
+| **KY-032 (IR)** | `OUT` | `PA1` (`CN8 A1`) | GPIO input, pull-up | Active-LOW: `0` = Obstacle Presence, `1` = clear; signal must not exceed 3.3 V | `Tested; PR record pending` |
+| | `EN` | No STM32 connection | Hardware enable | `EN` jumper installed; sensor remains continuously enabled | `Tested; PR record pending` |
+| | `VCC` | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Tested; PR record pending` |
+| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Tested; PR record pending` |
+| **KY-019 (Relay)** | `IN` | `PA4` (`CN8 A2`) | GPIO output, push-pull, no pull, low speed; initial output LOW | Active-HIGH: `1` = energized, `0` = de-energized; STM32 drives 0/3.3 V | `Tested; PR record pending` |
+| | `VCC` | `+5V` (`CN6 pin 5`) | Power | 5 V relay-coil supply from the USB-powered NUCLEO | `Tested; PR record pending` |
+| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Tested; PR record pending` |
+| **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Existing; outside issue #1` |
+| | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Existing; outside issue #1` |
+| | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Existing; outside issue #1` |
+
+`Tested; PR record pending` means the team has exercised the physical module, but issue #1 is not accepted until the pull request records the numeric voltage evidence and independent verifier. `Existing; outside issue #1` identifies unchanged ESP32-S3 wiring that is outside this issue's verification scope.
 
 All three hardware modules share the NUCLEO control-side ground. The KY-019 relay contacts are a separate load-side circuit; the external lamp-supply return is not connected to the NUCLEO ground unless a future load explicitly requires and documents that connection.
 
