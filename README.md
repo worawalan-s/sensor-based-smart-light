@@ -23,6 +23,7 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 | Item | Module Identifier | Description | System Role |
 | :--- | :--- | :--- | :--- |
 | **Microcontroller** | NUCLEO-F411RE | STM32 ARM Cortex-M4 @ 100 MHz development board | Main processor & FSM controller |
+| **Wi-Fi / IoT Bridge** | ESP32-S3-N16R8 | Dual-core Xtensa LX7 MCU with 16MB Flash & 8MB Octal PSRAM | Network telemetry & Remote Override bridge over UART |
 | **No. 29** | KY-032 | Obstacle Avoidance Sensor Module (Active IR) | Proximity / tripwire obstacle detection |
 | **No. 16** | KY-018 | Photoresistor Module (LDR) | Ambient illuminance measurement |
 | **No. 17** | KY-019 | 5V Relay Module | Load switching; the course prototype uses a low-voltage load only |
@@ -32,26 +33,27 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 
 ## 🔌 Pinout & Signal Mapping
 
-> **Team Notice**: The table below holds initial suggested pinouts marked as `[TBD]`. Final pin assignments should be confirmed by the team before configuring `.ioc` in STM32CubeMX.
-
-| Module | Module Pin | Suggested STM32 Pin | Pin Mode | Logic Level / Signal | Agreement Status |
+| Module | Module Pin | STM32 Pin | Pin Mode | Logic Level / Signal | Agreement Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **KY-018 (LDR)** | `S` (Signal) | `PA0` | ADC1_IN0 (Analog) | 12-bit ADC (0 - 4095) | `[TBD]` |
-| | `+` (VCC) | `3V3` or `5V` | Power | VCC | `[TBD]` |
-| | `-` (GND) | `GND` | Ground | 0V | `[TBD]` |
-| **KY-032 (IR)** | `OUT` | `PA1` | GPIO_Input (Pull-up) | Active-LOW (`0` = detected, `1` = clear) | `[TBD]` |
-| | `EN` | *Float / Jumper* | Enable | Enabled | `[TBD]` |
-| | `VCC` | `5V` or `3V3` | Power | VCC | `[TBD]` |
-| | `GND` | `GND` | Ground | 0V | `[TBD]` |
-| **KY-019 (Relay)** | `IN` | `PA4` | GPIO_Output | Active-HIGH (`1` = ON, `0` = OFF) | `[TBD]` |
-| | `VCC` | `5V` | Power | Relay coil drive supply | `[TBD]` |
-| | `GND` | `GND` | Ground | Common Ground with STM32 | `[TBD]` |
+| **KY-018 (LDR)** | `S` (Signal) | `PA0` | ADC1_IN0 (Analog) | 12-bit ADC (0 - 4095, 3.3V max) | `Confirmed` |
+| | `+` (VCC) | `3V3` | Power | 3.3V | `Confirmed` |
+| | `-` (GND) | `GND` | Ground | 0V | `Confirmed` |
+| **KY-032 (IR)** | `OUT` | `PA1` | GPIO_Input (Pull-up) | Active-LOW (`0` = detected, `1` = clear) | `Confirmed` |
+| | `EN` | *Float / Jumper* | Enable | Enabled | `Confirmed` |
+| | `VCC` | `3V3` | Power | 3.3V (safe for 3.3V GPIO) | `Confirmed` |
+| | `GND` | `GND` | Ground | 0V | `Confirmed` |
+| **KY-019 (Relay)** | `IN` | `PA4` | GPIO_Output | Active-HIGH (`1` = ON, `0` = OFF) | `Confirmed` |
+| | `VCC` | `5V` | Power | Relay coil drive supply | `Confirmed` |
+| | `GND` | `GND` | Ground | Common Ground with STM32 | `Confirmed` |
+| **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Confirmed` |
+| | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Confirmed` |
+| | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Confirmed` |
 
 ---
 
 ## 🧠 System Architecture & Finite State Machine (FSM)
 
-The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing):
+The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing), paired with an **ESP32-S3** Wi-Fi bridge connected to **NETPIE** and **NETPIE Freeboard** for cloud telemetry and **Remote Override**:
 
 ```
                     Qualified Trigger Event
@@ -62,8 +64,14 @@ The system operates using a non-blocking Finite State Machine (utilizing `HAL_Ge
        | Optical settle complete                     | Hold Duration expires
        |                                             v
        +----------------------------------- +----------------------+
-                                           | STATE_OPTICAL_SETTLE |
-                                           +----------------------+
+       |                                    | STATE_OPTICAL_SETTLE |
+       |                                    +----------------------+
+       |                                             ^
+       | CMD,OV,AUTO (if OFF)                        | CMD,OV,AUTO (if ON)
+       |                                             |
+       +-------- +-----------------------+ ----------+
+                 | STATE_REMOTE_OVERRIDE |  <--- CMD,OV,ON / CMD,OV,OFF (from any state)
+                 +-----------------------+
 ```
 
 ### Optical Feedback Protection (Light Lockout)
@@ -116,5 +124,7 @@ sensor-based-smart-light/
 
 ## 📚 References & Decisions
 - Domain Glossary: [GLOSSARY.md](GLOSSARY.md)
-- Architectural Decision Records: [docs/adr/0001-target-nucleo-f411re.md](docs/adr/0001-target-nucleo-f411re.md)
+- Architectural Decision Records:
+  - [docs/adr/0001-target-nucleo-f411re.md](docs/adr/0001-target-nucleo-f411re.md)
+  - [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md)
 - Team Work Plan: [docs/team-work-plan.md](docs/team-work-plan.md)

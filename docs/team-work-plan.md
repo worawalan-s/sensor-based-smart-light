@@ -18,7 +18,7 @@
 | :---: | :--- | :--- | :--- |
 | **`A`** | Sininant Wiriyakulnant | [`@sininant`](https://github.com/sininant) | **P1** Hardware contract (#1) → **P2** CI quality gate (#7) → **P3** Hold Duration (#4) |
 | **`B`** | Worawalan Samai | [`@worawalan-s`](https://github.com/worawalan-s) | **P2** Safe-off baseline (#2) → **P3** Light Lockout (#5) → **P4** Documentation (#8) |
-| **`C`** | Jiruchya Niamluang | [`@noeyyneo`](https://github.com/noeyyneo) | **P3** Automatic activation (#3) → **P4** Calibration (#6) → **P5** Acceptance demo (#9) |
+| **`C`** | Jiruchya Niamluang | [`@noeyyneo`](https://github.com/noeyyneo) | **P3** Automatic activation (#3) → **P4** Calibration (#6) → **P6** Acceptance demo (#9) |
 
 ---
 
@@ -91,11 +91,23 @@ Each member owns three tickets and reviews three other tickets. The review assig
 | **#6** | Measure the installed modules and finalize the Ambient Darkness threshold, hysteresis/debounce policy, and optical settle period. | **`C`** | **`B`** | `B` verifies values replace #3’s provisional values and boundary behavior is stable. |
 | **#8** | Update system documentation with final wiring, FSM, low-voltage boundary, calibration procedure, and operating values. | **`B`** | **`C`** | `C` verifies the documentation reproduces the system that was calibrated in #6. |
 
-### Phase 5: End-to-end validation and presentation evidence
+### Phase 5: IoT Bridge, NETPIE Cloud & Freeboard UI (Role Assignment Pending)
+
+> **Team Note:** Task owners, reviewers, and GitHub issue numbers for `IoT-1`–`IoT-3` (as well as any adjustments to existing `#1–#9` assignments) are currently `[TBD]` and will be finalized together in the next team sync.
+
+| Task ID | Scope | Owner | Reviewer | Review focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **`IoT-1`** | Implement non-blocking `USART1` ASCII telemetry/command protocol and `STATE_REMOTE_OVERRIDE` + heartbeat fail-safe on STM32. | `TBD` | `TBD` | Verify UART does not block FSM and STM32 clears override back to `AUTO` on disconnect/heartbeat timeout. |
+| **`IoT-2`** | Implement ESP32-S3 `Serial1` ↔ **NETPIE** Wi-Fi/Cloud bridge (publish telemetry, subscribe to Remote Override commands, send `CMD,PING` heartbeat). | `TBD` | `TBD` | Verify reliable bidirectional sync between STM32 UART and NETPIE Cloud, plus `CMD,OV,AUTO` on Wi-Fi/NETPIE loss. |
+| **`IoT-3`** | Design and configure **NETPIE Freeboard** dashboard (FSM state, LDR/IR telemetry, Hold countdown, Remote Override controls). | `TBD` | `TBD` | Verify clear UI/UX layout, live data binding, and responsive Remote Override testing. |
+
+### Phase 6: End-to-end validation and presentation evidence
 
 | Ticket | Scope | Owner | Reviewer | Review focus |
 | :--- | :--- | :---: | :---: | :--- |
-| **#9** | Run the low-voltage acceptance demonstration and record evidence for all specified states and timing behavior. | **`C`** | **`A`** | `A` verifies the result covers the calibrated threshold boundary, Hold Duration, Light Lockout, optical settling, and CI status. |
+| **#9** | Run the low-voltage acceptance demonstration (local FSM + NETPIE Freeboard Remote Override) and record evidence for all specified states and timing behavior. | **`C`** | **`A`** | `A` verifies the result covers the calibrated threshold boundary, Hold Duration, Light Lockout, optical settling, Cloud/Freeboard integration, and CI status. |
+
+> **Course Submission Deliverables Reminder:** Submit weekly 1-paragraph progress reports on MCV, prepare the 4-minute live demonstration, and submit the final report (at least 4 pages, with each member documenting their role and responsibility in at least 1 page) alongside the repository archive/link.
 
 ---
 
@@ -123,7 +135,13 @@ flowchart LR
         T8["#8 Final Documentation<br/>(B → C)"]
     end
 
-    subgraph P5["Phase 5: Final Validation"]
+    subgraph P5["Phase 5: IoT Bridge, NETPIE & UI"]
+        IoT1["IoT-1 STM32 UART & Override<br/>(TBD)"]
+        IoT2["IoT-2 ESP32-S3 ↔ NETPIE<br/>(TBD)"]
+        IoT3["IoT-3 NETPIE Freeboard UI<br/>(TBD)"]
+    end
+
+    subgraph P6["Phase 6: Final Validation"]
         T9["#9 Acceptance Demo<br/>(C → A)"]
     end
 
@@ -133,10 +151,14 @@ flowchart LR
     T3 --> T4
     T4 --> T5
     T5 --> T6
+    T5 --> IoT1
+    IoT1 --> IoT2
+    IoT2 --> IoT3
     T6 --> T8
     T6 --> T9
     T7 --> T9
     T8 --> T9
+    IoT3 --> T9
 ```
 
 ---
