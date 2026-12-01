@@ -30,7 +30,7 @@ To add network connectivity (telemetry and remote override) without replacing th
   ```
   - `CMD,OV,ON` / `CMD,OV,OFF`: enter `STATE_REMOTE_OVERRIDE` and force the lamp ON or OFF.
   - `CMD,OV,AUTO`: return control to the local sensor-driven FSM.
-  - `CMD,PING`: optional status request; STM32 replies with the latest `STAT,...` line.
+  - `CMD,PING`: periodic keepalive heartbeat sent by ESP32-S3 (e.g., every 2 s) and optional status request; STM32 resets its bridge heartbeat timer on any valid command and replies with the latest `STAT,...` line on `CMD,PING`.
 
 ## Remote Override & Fail-Safe Design
 
@@ -40,8 +40,8 @@ To add network connectivity (telemetry and remote override) without replacing th
 - **Fail-Safe Rules:**
   - **Safe-off on Reset:** STM32 always boots into `STATE_IDLE` with `OV=AUTO` and the relay de-energized.
   - **Non-blocking UART:** UART RX/TX on STM32 uses non-blocking interrupt/ring-buffer handling so a disconnected or hung ESP32-S3 never stalls the local FSM.
-  - **Autonomous Local Fallback:** If Wi-Fi or NETPIE disconnects, the STM32 continues operating normally in local `AUTO` sensor mode.
+  - **Autonomous Local Fallback:** If Wi-Fi or NETPIE disconnects, the ESP32-S3 sends `CMD,OV,AUTO`. If the UART bridge becomes unresponsive, the STM32 detects it with a bounded heartbeat timeout (e.g., 10 s without `CMD,PING` or valid bridge traffic), clears the override, and returns to local `AUTO` operation (passing through `STATE_OPTICAL_SETTLE` when the lamp was forced ON).
 
 ## Pending Team Alignment
 
-- Finalize team member role assignments (including adjustments to existing `#1–#9` ownership if needed) for the ESP32-S3, NETPIE, and Freeboard tasks in `docs/team-work-plan.md`.
+- Finalize team member role assignments (including adjustments to existing `#1–#9` ownership if needed) for the ESP32-S3, NETPIE, and Freeboard tasks (`IoT-1`–`IoT-3`) in `docs/team-work-plan.md`.

@@ -93,13 +93,13 @@ Each member owns three tickets and reviews three other tickets. The review assig
 
 ### Phase 5: IoT Bridge, NETPIE Cloud & Freeboard UI (Role Assignment Pending)
 
-> **Team Note:** Task owners and reviewers for `#10–#12` (as well as any adjustments to existing `#1–#9` assignments) are currently `[TBD]` and will be finalized together in the next team sync.
+> **Team Note:** Task owners, reviewers, and GitHub issue numbers for `IoT-1`–`IoT-3` (as well as any adjustments to existing `#1–#9` assignments) are currently `[TBD]` and will be finalized together in the next team sync.
 
-| Ticket | Scope | Owner | Reviewer | Review focus |
+| Task ID | Scope | Owner | Reviewer | Review focus |
 | :--- | :--- | :---: | :---: | :--- |
-| **#10** | Implement non-blocking `USART1` ASCII telemetry/command protocol and `STATE_REMOTE_OVERRIDE` + fail-safe on STM32. | `TBD` | `TBD` | Verify UART does not block FSM and STM32 stays functional in `AUTO` mode when ESP32 is disconnected. |
-| **#11** | Implement ESP32-S3 `Serial1` ↔ **NETPIE** Wi-Fi/Cloud bridge (publish telemetry, subscribe to Remote Override commands). | `TBD` | `TBD` | Verify reliable bidirectional sync between STM32 UART and NETPIE Cloud. |
-| **#12** | Design and configure **NETPIE Freeboard** dashboard (FSM state, LDR/IR telemetry, Hold countdown, Remote Override controls). | `TBD` | `TBD` | Verify clear UI/UX layout, live data binding, and responsive Remote Override testing. |
+| **`IoT-1`** | Implement non-blocking `USART1` ASCII telemetry/command protocol and `STATE_REMOTE_OVERRIDE` + heartbeat fail-safe on STM32. | `TBD` | `TBD` | Verify UART does not block FSM and STM32 clears override back to `AUTO` on disconnect/heartbeat timeout. |
+| **`IoT-2`** | Implement ESP32-S3 `Serial1` ↔ **NETPIE** Wi-Fi/Cloud bridge (publish telemetry, subscribe to Remote Override commands, send `CMD,PING` heartbeat). | `TBD` | `TBD` | Verify reliable bidirectional sync between STM32 UART and NETPIE Cloud, plus `CMD,OV,AUTO` on Wi-Fi/NETPIE loss. |
+| **`IoT-3`** | Design and configure **NETPIE Freeboard** dashboard (FSM state, LDR/IR telemetry, Hold countdown, Remote Override controls). | `TBD` | `TBD` | Verify clear UI/UX layout, live data binding, and responsive Remote Override testing. |
 
 ### Phase 6: End-to-end validation and presentation evidence
 
@@ -135,7 +135,13 @@ flowchart LR
         T8["#8 Final Documentation<br/>(B → C)"]
     end
 
-    subgraph P5["Phase 5: Final Validation"]
+    subgraph P5["Phase 5: IoT Bridge, NETPIE & UI"]
+        IoT1["IoT-1 STM32 UART & Override<br/>(TBD)"]
+        IoT2["IoT-2 ESP32-S3 ↔ NETPIE<br/>(TBD)"]
+        IoT3["IoT-3 NETPIE Freeboard UI<br/>(TBD)"]
+    end
+
+    subgraph P6["Phase 6: Final Validation"]
         T9["#9 Acceptance Demo<br/>(C → A)"]
     end
 
@@ -145,10 +151,14 @@ flowchart LR
     T3 --> T4
     T4 --> T5
     T5 --> T6
+    T5 --> IoT1
+    IoT1 --> IoT2
+    IoT2 --> IoT3
     T6 --> T8
     T6 --> T9
     T7 --> T9
     T8 --> T9
+    IoT3 --> T9
 ```
 
 ---
