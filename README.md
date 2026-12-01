@@ -33,20 +33,18 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 
 ## 🔌 Pinout & Signal Mapping
 
-> **Team Notice**: The table below holds initial suggested pinouts marked as `[TBD]`. Final pin assignments should be confirmed by the team before configuring `.ioc` in STM32CubeMX.
-
-| Module | Module Pin | Suggested STM32 Pin | Pin Mode | Logic Level / Signal | Agreement Status |
+| Module | Module Pin | STM32 Pin | Pin Mode | Logic Level / Signal | Agreement Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **KY-018 (LDR)** | `S` (Signal) | `PA0` | ADC1_IN0 (Analog) | 12-bit ADC (0 - 4095) | `[TBD]` |
-| | `+` (VCC) | `3V3` or `5V` | Power | VCC | `[TBD]` |
-| | `-` (GND) | `GND` | Ground | 0V | `[TBD]` |
-| **KY-032 (IR)** | `OUT` | `PA1` | GPIO_Input (Pull-up) | Active-LOW (`0` = detected, `1` = clear) | `[TBD]` |
-| | `EN` | *Float / Jumper* | Enable | Enabled | `[TBD]` |
-| | `VCC` | `5V` or `3V3` | Power | VCC | `[TBD]` |
-| | `GND` | `GND` | Ground | 0V | `[TBD]` |
-| **KY-019 (Relay)** | `IN` | `PA4` | GPIO_Output | Active-HIGH (`1` = ON, `0` = OFF) | `[TBD]` |
-| | `VCC` | `5V` | Power | Relay coil drive supply | `[TBD]` |
-| | `GND` | `GND` | Ground | Common Ground with STM32 | `[TBD]` |
+| **KY-018 (LDR)** | `S` (Signal) | `PA0` | ADC1_IN0 (Analog) | 12-bit ADC (0 - 4095, 3.3V max) | `Confirmed` |
+| | `+` (VCC) | `3V3` | Power | 3.3V | `Confirmed` |
+| | `-` (GND) | `GND` | Ground | 0V | `Confirmed` |
+| **KY-032 (IR)** | `OUT` | `PA1` | GPIO_Input (Pull-up) | Active-LOW (`0` = detected, `1` = clear) | `Confirmed` |
+| | `EN` | *Float / Jumper* | Enable | Enabled | `Confirmed` |
+| | `VCC` | `3V3` | Power | 3.3V (safe for 3.3V GPIO) | `Confirmed` |
+| | `GND` | `GND` | Ground | 0V | `Confirmed` |
+| **KY-019 (Relay)** | `IN` | `PA4` | GPIO_Output | Active-HIGH (`1` = ON, `0` = OFF) | `Confirmed` |
+| | `VCC` | `5V` | Power | Relay coil drive supply | `Confirmed` |
+| | `GND` | `GND` | Ground | Common Ground with STM32 | `Confirmed` |
 | **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Confirmed` |
 | | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Confirmed` |
 | | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Confirmed` |
@@ -55,7 +53,7 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 
 ## 🧠 System Architecture & Finite State Machine (FSM)
 
-The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing):
+The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing), paired with an **ESP32-S3** Wi-Fi bridge connected to **NETPIE** and **NETPIE Freeboard** for cloud telemetry and **Remote Override**:
 
 ```
                     Qualified Trigger Event
@@ -66,8 +64,14 @@ The system operates using a non-blocking Finite State Machine (utilizing `HAL_Ge
        | Optical settle complete                     | Hold Duration expires
        |                                             v
        +----------------------------------- +----------------------+
-                                           | STATE_OPTICAL_SETTLE |
-                                           +----------------------+
+       |                                    | STATE_OPTICAL_SETTLE |
+       |                                    +----------------------+
+       |                                             ^
+       | CMD,OV,AUTO (if OFF)                        | CMD,OV,AUTO (if ON)
+       |                                             |
+       +-------- +-----------------------+ ----------+
+                 | STATE_REMOTE_OVERRIDE |  <--- CMD,OV,ON / CMD,OV,OFF (from any state)
+                 +-----------------------+
 ```
 
 ### Optical Feedback Protection (Light Lockout)

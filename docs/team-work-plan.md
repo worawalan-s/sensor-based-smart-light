@@ -91,11 +91,23 @@ Each member owns three tickets and reviews three other tickets. The review assig
 | **#6** | Measure the installed modules and finalize the Ambient Darkness threshold, hysteresis/debounce policy, and optical settle period. | **`C`** | **`B`** | `B` verifies values replace #3’s provisional values and boundary behavior is stable. |
 | **#8** | Update system documentation with final wiring, FSM, low-voltage boundary, calibration procedure, and operating values. | **`B`** | **`C`** | `C` verifies the documentation reproduces the system that was calibrated in #6. |
 
-### Phase 5: End-to-end validation and presentation evidence
+### Phase 5: IoT Bridge, NETPIE Cloud & Freeboard UI (Role Assignment Pending)
+
+> **Team Note:** Task owners and reviewers for `#10–#12` (as well as any adjustments to existing `#1–#9` assignments) are currently `[TBD]` and will be finalized together in the next team sync.
 
 | Ticket | Scope | Owner | Reviewer | Review focus |
 | :--- | :--- | :---: | :---: | :--- |
-| **#9** | Run the low-voltage acceptance demonstration and record evidence for all specified states and timing behavior. | **`C`** | **`A`** | `A` verifies the result covers the calibrated threshold boundary, Hold Duration, Light Lockout, optical settling, and CI status. |
+| **#10** | Implement non-blocking `USART1` ASCII telemetry/command protocol and `STATE_REMOTE_OVERRIDE` + fail-safe on STM32. | `TBD` | `TBD` | Verify UART does not block FSM and STM32 stays functional in `AUTO` mode when ESP32 is disconnected. |
+| **#11** | Implement ESP32-S3 `Serial1` ↔ **NETPIE** Wi-Fi/Cloud bridge (publish telemetry, subscribe to Remote Override commands). | `TBD` | `TBD` | Verify reliable bidirectional sync between STM32 UART and NETPIE Cloud. |
+| **#12** | Design and configure **NETPIE Freeboard** dashboard (FSM state, LDR/IR telemetry, Hold countdown, Remote Override controls). | `TBD` | `TBD` | Verify clear UI/UX layout, live data binding, and responsive Remote Override testing. |
+
+### Phase 6: End-to-end validation and presentation evidence
+
+| Ticket | Scope | Owner | Reviewer | Review focus |
+| :--- | :--- | :---: | :---: | :--- |
+| **#9** | Run the low-voltage acceptance demonstration (local FSM + NETPIE Freeboard Remote Override) and record evidence for all specified states and timing behavior. | **`C`** | **`A`** | `A` verifies the result covers the calibrated threshold boundary, Hold Duration, Light Lockout, optical settling, Cloud/Freeboard integration, and CI status. |
+
+> **Course Submission Deliverables Reminder:** Submit weekly 1-paragraph progress reports on MCV, prepare the 4-minute live demonstration, and submit the final report (at least 4 pages, with each member documenting their role and responsibility in at least 1 page) alongside the repository archive/link.
 
 ---
 
