@@ -337,8 +337,17 @@ void Error_Handler(void)
 {
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
-  IlluminationLoad_ForceSafeOff();
   __disable_irq();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  IlluminationLoad_ForceSafeOff();
+
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+  GPIO_InitStruct.Pin = RELAY_CTRL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(RELAY_CTRL_GPIO_Port, &GPIO_InitStruct);
+
   while (1)
   {
   }
