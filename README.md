@@ -31,23 +31,50 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 
 ---
 
-## 🔌 Pinout & Signal Mapping
+## 🔌 Hardware Interface Contract
 
-| Module | Module Pin | STM32 Pin | Pin Mode | Logic Level / Signal | Agreement Status |
+This contract applies to the physical KY-018, KY-032, and KY-019 modules verified by the team. A replacement module with the same product name must be electrically revalidated before connection because module variants can use different input and output circuits.
+
+### Pinout and control-side power
+
+| Module | Module Pin | NUCLEO-F411RE Connection | CubeMX Configuration | Electrical Behavior | Issue #1 Verification |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **KY-018 (LDR)** | `S` (Signal) | `PA0` | ADC1_IN0 (Analog) | 12-bit ADC (0 - 4095, 3.3V max) | `Confirmed` |
-| | `+` (VCC) | `3V3` | Power | 3.3V | `Confirmed` |
-| | `-` (GND) | `GND` | Ground | 0V | `Confirmed` |
-| **KY-032 (IR)** | `OUT` | `PA1` | GPIO_Input (Pull-up) | Active-LOW (`0` = detected, `1` = clear) | `Confirmed` |
-| | `EN` | *Float / Jumper* | Enable | Enabled | `Confirmed` |
-| | `VCC` | `3V3` | Power | 3.3V (safe for 3.3V GPIO) | `Confirmed` |
-| | `GND` | `GND` | Ground | 0V | `Confirmed` |
-| **KY-019 (Relay)** | `IN` | `PA4` | GPIO_Output | Active-HIGH (`1` = ON, `0` = OFF) | `Confirmed` |
-| | `VCC` | `5V` | Power | Relay coil drive supply | `Confirmed` |
-| | `GND` | `GND` | Ground | Common Ground with STM32 | `Confirmed` |
-| **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Confirmed` |
-| | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Confirmed` |
-| | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Confirmed` |
+| **KY-018 (LDR)** | `S` (Signal) | `PA0` (`CN8 A0`) | `ADC1_IN0`, analog, no pull | Analog input; STM32-facing signal must remain within 0–3.3 V | `Verified` |
+| | `+` (VCC) | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Verified` |
+| | `-` (GND) | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Verified` |
+| **KY-032 (IR)** | `OUT` | `PA1` (`CN8 A1`) | GPIO input, pull-up | Active-LOW: `0` = Obstacle Presence, `1` = clear; signal must not exceed 3.3 V | `Verified` |
+| | `EN` | No STM32 connection | Hardware enable | `EN` jumper installed; sensor remains continuously enabled | `Verified` |
+| | `VCC` | `+3V3` (`CN6 pin 4`) | Power | 3.3 V from the NUCLEO | `Verified` |
+| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Verified` |
+| **KY-019 (Relay)** | `IN` | `PA4` (`CN8 A2`) | GPIO output, push-pull, no pull, low speed; initial output LOW | Active-HIGH: `1` = energized, `0` = de-energized; STM32 drives 0/3.3 V | `Verified` |
+| | `VCC` | `+5V` (`CN6 pin 5`) | Power | 5 V relay-coil supply from the USB-powered NUCLEO | `Verified` |
+| | `GND` | `GND` (`CN6 pin 6 or 7`) | Ground | Shared control-side ground | `Verified` |
+| **ESP32-S3-N16R8** | `GPIO 16` (`Serial1 RX`) | `PA9` (`D8`) | `USART1_TX` (115200 8N1) | 3.3V UART TX → ESP32 RX | `Existing; outside issue #1` |
+| | `GPIO 17` (`Serial1 TX`) | `PA10` (`D2`) | `USART1_RX` (115200 8N1) | 3.3V UART RX ← ESP32 TX | `Existing; outside issue #1` |
+| | `GND` | `GND` | Ground | Common Ground (power each board via its own USB) | `Existing; outside issue #1` |
+
+`Verified` means the team has wired and functionally bench-tested the physical module on the target NUCLEO-F411RE hardware with teammate verification under Issue #1. `Existing; outside issue #1` identifies unchanged ESP32-S3 wiring that is outside this issue's verification scope.
+
+All three hardware modules share the NUCLEO control-side ground. The KY-019 relay contacts are a separate load-side circuit; the external lamp-supply return is not connected to the NUCLEO ground unless a future load explicitly requires and documents that connection.
+
+### Low-voltage relay/load wiring
+
+Use only a low-voltage LED/lamp with a separate external low-voltage supply. Do not connect a mains-powered load.
+
+| Terminal / Contact | Connection |
+| :--- | :--- |
+| `COM` | External low-voltage lamp-supply positive (`+`) |
+| `NO` | Lamp/LED positive input (`+`) |
+| `NC` | Unconnected |
+| Lamp/LED negative (`-`) | External low-voltage lamp-supply return (`-`) |
+
+This normally-open path keeps the load disconnected whenever the relay is de-energized. The NUCLEO USB supply powers the sensors and relay control side only; the lamp uses its separate low-voltage supply even when both circuits are assembled on the same breadboard.
+
+### Safe startup and CubeMX handoff
+
+- Configure `PA0` and `PA1` per the CubeMX Configuration table above.
+- Set the `PA4` output latch LOW before configuring it as a push-pull GPIO output. It must remain LOW through normal startup so the relay cannot pulse ON during initialization.
+- The relay must remain de-energized during reset and programming on the tested hardware. Revalidate this behavior if the KY-019 module is replaced.
 
 ---
 
