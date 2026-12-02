@@ -22,7 +22,7 @@ Upon a **Qualified Trigger Event**, the system energizes the relay to turn on th
 
 | Item | Module Identifier | Description | System Role |
 | :--- | :--- | :--- | :--- |
-| **Microcontroller** | NUCLEO-F411RE | STM32 ARM Cortex-M4 @ 100 MHz development board | Main processor & FSM controller |
+| **Microcontroller** | NUCLEO-F411RE | STM32 ARM Cortex-M4 (up to 100 MHz; configured at 84 MHz CubeMX default) development board | Main processor & FSM controller |
 | **Wi-Fi / IoT Bridge** | ESP32-S3-N16R8 | Dual-core Xtensa LX7 MCU with 16MB Flash & 8MB Octal PSRAM | Network telemetry & Remote Override bridge over UART |
 | **No. 29** | KY-032 | Obstacle Avoidance Sensor Module (Active IR) | Proximity / tripwire obstacle detection |
 | **No. 16** | KY-018 | Photoresistor Module (LDR) | Ambient illuminance measurement |
