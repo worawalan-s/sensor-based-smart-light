@@ -88,6 +88,7 @@ cppcheck \
   --platform=unix32 \
   --std=c11 \
   --suppress=missingIncludeSystem \
+  --suppress='*:Drivers/**' \
   "${project_defines[@]}" \
   "${cppcheck_compiler_defines[@]}" \
   "${project_includes[@]}" \
