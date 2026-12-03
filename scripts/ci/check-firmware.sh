@@ -28,6 +28,14 @@ project_defines=(
   -DSTM32F411xE
 )
 
+# cppcheck does not predefine the GNU compiler identity macros that ARM GCC
+# provides. CMSIS uses them to select cmsis_gcc.h in cmsis_compiler.h.
+cppcheck_compiler_defines=(
+  -D__GNUC__=14
+  -D__GNUC_MINOR__=3
+  -D__GNUC_PATCHLEVEL__=1
+)
+
 project_includes=(
   -ICore/Inc
   -IDrivers/STM32F4xx_HAL_Driver/Inc
@@ -81,5 +89,6 @@ cppcheck \
   --std=c11 \
   --suppress=missingIncludeSystem \
   "${project_defines[@]}" \
+  "${cppcheck_compiler_defines[@]}" \
   "${project_includes[@]}" \
   "${analysis_sources[@]}"
