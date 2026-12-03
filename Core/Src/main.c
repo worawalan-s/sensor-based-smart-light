@@ -23,12 +23,20 @@
 /* USER CODE BEGIN Includes */
 #include <stdbool.h>
 #include <stdint.h>
-#include "smart_light_controller.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-
+/* SMART_LIGHT_CONTROLLER_TYPES_BEGIN */
+typedef struct
+{
+  uint32_t hold_duration_ms;
+  uint32_t last_obstacle_presence_tick_ms;
+  uint8_t qualified_trigger_event_debounce_count;
+  uint8_t qualified_trigger_event_debounce_progress;
+  bool load_energized;
+} SmartLightController;
+/* SMART_LIGHT_CONTROLLER_TYPES_END */
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -82,6 +90,59 @@ static void MX_ADC1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+/* SMART_LIGHT_CONTROLLER_FUNCTIONS_BEGIN */
+static void SmartLightController_Init(SmartLightController *controller,
+                                      uint32_t hold_duration_ms,
+                                      uint8_t qualified_trigger_event_debounce_count)
+{
+  controller->hold_duration_ms = hold_duration_ms;
+  controller->last_obstacle_presence_tick_ms = 0U;
+  controller->qualified_trigger_event_debounce_count =
+      qualified_trigger_event_debounce_count;
+  controller->qualified_trigger_event_debounce_progress = 0U;
+  controller->load_energized = false;
+}
+
+static bool SmartLightController_Step(SmartLightController *controller,
+                                      uint32_t now_ms,
+                                      bool ambient_darkness,
+                                      bool obstacle_presence)
+{
+  if (controller->load_energized)
+  {
+    if (obstacle_presence)
+    {
+      controller->last_obstacle_presence_tick_ms = now_ms;
+    }
+    else if ((now_ms - controller->last_obstacle_presence_tick_ms) >=
+             controller->hold_duration_ms)
+    {
+      controller->load_energized = false;
+    }
+    return controller->load_energized;
+  }
+
+  bool qualified_trigger_event = ambient_darkness && obstacle_presence;
+
+  if (!qualified_trigger_event)
+  {
+    controller->qualified_trigger_event_debounce_progress = 0U;
+    return controller->load_energized;
+  }
+
+  controller->qualified_trigger_event_debounce_progress++;
+  if (controller->qualified_trigger_event_debounce_progress >=
+      controller->qualified_trigger_event_debounce_count)
+  {
+    controller->load_energized = true;
+    controller->last_obstacle_presence_tick_ms = now_ms;
+    controller->qualified_trigger_event_debounce_progress = 0U;
+  }
+
+  return controller->load_energized;
+}
+/* SMART_LIGHT_CONTROLLER_FUNCTIONS_END */
+
 static void IlluminationLoad_ForceSafeOff(void)
 {
   HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_RESET);
@@ -193,7 +254,8 @@ static void SmartLight_StepAutomaticActivation(void)
   }
   g_last_sensor_poll_tick = now;
 
-  if ((now - g_last_relay_switch_tick) < RELAY_SWITCH_BLANKING_MS)
+  if (!g_load_energized &&
+      ((now - g_last_relay_switch_tick) < RELAY_SWITCH_BLANKING_MS))
   {
     return;
   }

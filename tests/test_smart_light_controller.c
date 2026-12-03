@@ -1,7 +1,8 @@
-#include "smart_light_controller.h"
-
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
+
+#include "smart_light_controller_under_test.inc"
 
 #define CHECK(condition)                                                        \
   do                                                                            \
