@@ -22,18 +22,26 @@ if ((${#firmware_sources[@]} == 0)); then
   exit 1
 fi
 
-compiler_flags=(
-  -fsyntax-only
-  -mcpu=cortex-m4
-  -std=gnu11
+project_defines=(
   -DDEBUG
   -DUSE_HAL_DRIVER
   -DSTM32F411xE
+)
+
+project_includes=(
   -ICore/Inc
   -IDrivers/STM32F4xx_HAL_Driver/Inc
   -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy
   -IDrivers/CMSIS/Device/ST/STM32F4xx/Include
   -IDrivers/CMSIS/Include
+)
+
+compiler_flags=(
+  -fsyntax-only
+  -mcpu=cortex-m4
+  -std=gnu11
+  "${project_defines[@]}"
+  "${project_includes[@]}"
   -Wall
   --specs=nano.specs
   -mfpu=fpv4-sp-d16
@@ -72,12 +80,6 @@ cppcheck \
   --platform=unix32 \
   --std=c11 \
   --suppress=missingIncludeSystem \
-  -DDEBUG \
-  -DUSE_HAL_DRIVER \
-  -DSTM32F411xE \
-  -ICore/Inc \
-  -IDrivers/STM32F4xx_HAL_Driver/Inc \
-  -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
-  -IDrivers/CMSIS/Device/ST/STM32F4xx/Include \
-  -IDrivers/CMSIS/Include \
+  "${project_defines[@]}" \
+  "${project_includes[@]}" \
   "${analysis_sources[@]}"
