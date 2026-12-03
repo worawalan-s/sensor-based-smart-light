@@ -37,7 +37,7 @@
  * Physical KY-018 bench test showed higher ADC in bright light and lower ADC in
  * Ambient Darkness, so LDR_DARK_WHEN_ADC_ABOVE is 0U. */
 #define LDR_DARK_WHEN_ADC_ABOVE          0U
-#define LDR_DARK_THRESHOLD_PROVISIONAL   1500U
+#define LDR_DARK_THRESHOLD_PROVISIONAL   1800U
 #define LDR_HYSTERESIS_PROVISIONAL       250U
 #define LDR_SAMPLE_COUNT_PROVISIONAL     4U
 #define LDR_ADC_TIMEOUT_MS               10U
@@ -61,6 +61,8 @@ UART_HandleTypeDef huart2;
 static uint32_t g_last_sensor_poll_tick = 0U;
 static uint32_t g_last_relay_switch_tick = 0U;
 static bool g_ambient_darkness_active = false;
+static bool g_ldr_filter_initialized = false;
+static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
 static uint8_t g_debounce_count = 0U;
 /* USER CODE END PV */
@@ -122,15 +124,28 @@ static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
   return HAL_OK;
 }
 
-/* Evaluate Ambient Darkness with provisional hysteresis; fail safe (false) on ADC error. */
+/* Evaluate Ambient Darkness with EMA smoothing and provisional hysteresis; fail safe on ADC error. */
 static bool AmbientDarkness_IsObserved(void)
 {
-  uint16_t adc_value = 0U;
-  if (LdrSensor_ReadAveraged(&adc_value) != HAL_OK)
+  uint16_t raw_adc = 0U;
+  if (LdrSensor_ReadAveraged(&raw_adc) != HAL_OK)
   {
     g_ambient_darkness_active = false;
+    g_ldr_filter_initialized = false;
     return false;
   }
+
+  if (!g_ldr_filter_initialized)
+  {
+    g_ldr_filtered_adc = raw_adc;
+    g_ldr_filter_initialized = true;
+  }
+  else
+  {
+    g_ldr_filtered_adc = (uint16_t)(((uint32_t)g_ldr_filtered_adc * 3U + raw_adc) / 4U);
+  }
+
+  uint16_t adc_value = g_ldr_filtered_adc;
 
 #if LDR_DARK_WHEN_ADC_ABOVE
   if (!g_ambient_darkness_active && (adc_value >= LDR_DARK_THRESHOLD_PROVISIONAL))
