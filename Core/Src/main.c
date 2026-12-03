@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdbool.h>
+#include <stdint.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -31,7 +32,16 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-
+/* Provisional threshold and noise-filtering values for Issue #3.
+ * Issue #6 will calibrate these against measurements of the installed KY-018.
+ * Standard KY-018 modules output higher voltage (higher ADC count) in Ambient Darkness;
+ * set LDR_DARK_WHEN_ADC_ABOVE to 0 if the installed divider is wired with inverse polarity. */
+#define LDR_DARK_WHEN_ADC_ABOVE       1U
+#define LDR_DARK_THRESHOLD_PROVISIONAL 2500U
+#define LDR_HYSTERESIS_PROVISIONAL    150U
+#define LDR_SAMPLE_COUNT_PROVISIONAL  4U
+#define LDR_ADC_TIMEOUT_MS            10U
+#define SENSOR_POLL_INTERVAL_MS       50U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -46,7 +56,8 @@ UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
-
+static uint32_t g_last_sensor_poll_tick = 0U;
+static bool g_ambient_darkness_active = false;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -64,6 +75,95 @@ static void MX_ADC1_Init(void);
 static void IlluminationLoad_ForceSafeOff(void)
 {
   HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_RESET);
+}
+
+/* Drive KY-019 relay control (PA4): active-HIGH energizes the low-voltage load. */
+static void IlluminationLoad_SetEnergized(bool energized)
+{
+  GPIO_PinState pin_state = energized ? GPIO_PIN_SET : GPIO_PIN_RESET;
+  HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, pin_state);
+}
+
+/* Read an averaged 12-bit sample from KY-018 LDR on ADC1_IN0 (PA0). */
+static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
+{
+  uint32_t sum = 0U;
+
+  for (uint32_t i = 0U; i < LDR_SAMPLE_COUNT_PROVISIONAL; i++)
+  {
+    if (HAL_ADC_Start(&hadc1) != HAL_OK)
+    {
+      return HAL_ERROR;
+    }
+
+    HAL_StatusTypeDef status = HAL_ADC_PollForConversion(&hadc1, LDR_ADC_TIMEOUT_MS);
+    if (status != HAL_OK)
+    {
+      (void)HAL_ADC_Stop(&hadc1);
+      return status;
+    }
+
+    sum += HAL_ADC_GetValue(&hadc1);
+    (void)HAL_ADC_Stop(&hadc1);
+  }
+
+  *out_adc = (uint16_t)(sum / LDR_SAMPLE_COUNT_PROVISIONAL);
+  return HAL_OK;
+}
+
+/* Evaluate Ambient Darkness with provisional hysteresis; fail safe (false) on ADC error. */
+static bool AmbientDarkness_IsObserved(void)
+{
+  uint16_t adc_value = 0U;
+  if (LdrSensor_ReadAveraged(&adc_value) != HAL_OK)
+  {
+    g_ambient_darkness_active = false;
+    return false;
+  }
+
+#if LDR_DARK_WHEN_ADC_ABOVE
+  if (!g_ambient_darkness_active && (adc_value >= LDR_DARK_THRESHOLD_PROVISIONAL))
+  {
+    g_ambient_darkness_active = true;
+  }
+  else if (g_ambient_darkness_active &&
+           (adc_value < (LDR_DARK_THRESHOLD_PROVISIONAL - LDR_HYSTERESIS_PROVISIONAL)))
+  {
+    g_ambient_darkness_active = false;
+  }
+#else
+  if (!g_ambient_darkness_active && (adc_value <= LDR_DARK_THRESHOLD_PROVISIONAL))
+  {
+    g_ambient_darkness_active = true;
+  }
+  else if (g_ambient_darkness_active &&
+           (adc_value > (LDR_DARK_THRESHOLD_PROVISIONAL + LDR_HYSTERESIS_PROVISIONAL)))
+  {
+    g_ambient_darkness_active = false;
+  }
+#endif
+
+  return g_ambient_darkness_active;
+}
+
+/* Read KY-032 active infrared sensor (PA1): active-LOW indicates Obstacle Presence. */
+static bool ObstaclePresence_IsObserved(void)
+{
+  return (HAL_GPIO_ReadPin(IR_OBSTACLE_GPIO_Port, IR_OBSTACLE_Pin) == GPIO_PIN_RESET);
+}
+
+/* Non-blocking two-condition gate: energize only on Ambient Darkness && Obstacle Presence. */
+static void SmartLight_StepAutomaticActivation(void)
+{
+  uint32_t now = HAL_GetTick();
+  if ((now - g_last_sensor_poll_tick) < SENSOR_POLL_INTERVAL_MS)
+  {
+    return;
+  }
+  g_last_sensor_poll_tick = now;
+
+  bool qualified_trigger = AmbientDarkness_IsObserved() && ObstaclePresence_IsObserved();
+  IlluminationLoad_SetEnergized(qualified_trigger);
 }
 /* USER CODE END 0 */
 
@@ -100,9 +200,9 @@ int main(void)
   MX_USART1_UART_Init();
   MX_ADC1_Init();
   /* USER CODE BEGIN 2 */
-  /* Keep the low-voltage illumination load de-energized on normal boot.
-   * Automatic activation from Ambient Darkness and Obstacle Presence is added in Issue #3. */
+  /* Keep the low-voltage illumination load de-energized on normal boot. */
   IlluminationLoad_ForceSafeOff();
+  g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -112,6 +212,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    SmartLight_StepAutomaticActivation();
   }
   /* USER CODE END 3 */
 }
