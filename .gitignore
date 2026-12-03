@@ -25,6 +25,9 @@ obj/
 .metadata/
 .recommenders/
 *.launch
+.settings/language.settings.xml
+.settings/stm32cubeide.project.prefs
+.settings/com.st.stm32cube.ide.mcu.sfrview.prefs
 
 # OS specific files
 .DS_Store
