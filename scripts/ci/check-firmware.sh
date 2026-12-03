@@ -15,7 +15,7 @@ done
 firmware_sources=()
 while IFS= read -r source; do
   firmware_sources+=("$source")
-done < <(find Core/Src -maxdepth 1 -type f -name '*.c' -print | sort)
+done < <(find Core/Src -type f -name '*.c' -print | sort)
 
 if ((${#firmware_sources[@]} == 0)); then
   echo "Error: no firmware C sources found in Core/Src." >&2
@@ -28,12 +28,19 @@ project_defines=(
   -DSTM32F411xE
 )
 
-# cppcheck does not predefine the GNU compiler identity macros that ARM GCC
-# provides. CMSIS uses them to select cmsis_gcc.h in cmsis_compiler.h.
+IFS='.' read -r gnuc_major gnuc_minor gnuc_patch _ < <(
+  arm-none-eabi-gcc -dumpfullversion -dumpversion
+)
+
+if [[ -z "$gnuc_major" || -z "$gnuc_minor" || -z "$gnuc_patch" ]]; then
+  echo "Error: unable to determine the Arm GNU Toolchain version." >&2
+  exit 1
+fi
+
 cppcheck_compiler_defines=(
-  -D__GNUC__=14
-  -D__GNUC_MINOR__=3
-  -D__GNUC_PATCHLEVEL__=1
+  "-D__GNUC__=${gnuc_major}"
+  "-D__GNUC_MINOR__=${gnuc_minor}"
+  "-D__GNUC_PATCHLEVEL__=${gnuc_patch}"
 )
 
 project_includes=(
@@ -67,7 +74,7 @@ analysis_sources=()
 while IFS= read -r source; do
   analysis_sources+=("$source")
 done < <(
-  find Core/Src Core/Inc -maxdepth 1 -type f \
+  find Core/Src Core/Inc -type f \
     \( -name '*.c' -o -name '*.h' \) \
     ! -name 'syscalls.c' \
     ! -name 'sysmem.c' \

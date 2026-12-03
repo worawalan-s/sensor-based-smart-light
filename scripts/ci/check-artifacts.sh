@@ -11,8 +11,8 @@ while IFS= read -r path; do
   normalized_path="${path#./}"
   lowercase_path="$(printf '%s' "$normalized_path" | tr '[:upper:]' '[:lower:]')"
 
-  case "/$normalized_path" in
-    */Debug/*|*/Release/*)
+  case "/$lowercase_path" in
+    */debug/*|*/release/*)
       disallowed+=("$normalized_path")
       continue
       ;;
