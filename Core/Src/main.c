@@ -34,14 +34,15 @@
 /* USER CODE BEGIN PD */
 /* Provisional threshold and noise-filtering values for Issue #3.
  * Issue #6 will calibrate these against measurements of the installed KY-018.
- * Standard KY-018 modules output higher voltage (higher ADC count) in Ambient Darkness;
- * set LDR_DARK_WHEN_ADC_ABOVE to 0 if the installed divider is wired with inverse polarity. */
-#define LDR_DARK_WHEN_ADC_ABOVE       1U
-#define LDR_DARK_THRESHOLD_PROVISIONAL 2500U
-#define LDR_HYSTERESIS_PROVISIONAL    150U
-#define LDR_SAMPLE_COUNT_PROVISIONAL  4U
-#define LDR_ADC_TIMEOUT_MS            10U
-#define SENSOR_POLL_INTERVAL_MS       50U
+ * Physical KY-018 bench test showed higher ADC in bright light and lower ADC in
+ * Ambient Darkness, so LDR_DARK_WHEN_ADC_ABOVE is 0U. */
+#define LDR_DARK_WHEN_ADC_ABOVE          0U
+#define LDR_DARK_THRESHOLD_PROVISIONAL   1500U
+#define LDR_HYSTERESIS_PROVISIONAL       150U
+#define LDR_SAMPLE_COUNT_PROVISIONAL     4U
+#define LDR_ADC_TIMEOUT_MS               10U
+#define SENSOR_POLL_INTERVAL_MS          50U
+#define TRIGGER_DEBOUNCE_COUNT_PROVISIONAL 3U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -58,6 +59,8 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 static uint32_t g_last_sensor_poll_tick = 0U;
 static bool g_ambient_darkness_active = false;
+static bool g_load_energized = false;
+static uint8_t g_debounce_count = 0U;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -80,8 +83,14 @@ static void IlluminationLoad_ForceSafeOff(void)
 /* Drive KY-019 relay control (PA4): active-HIGH energizes the low-voltage load. */
 static void IlluminationLoad_SetEnergized(bool energized)
 {
-  GPIO_PinState pin_state = energized ? GPIO_PIN_SET : GPIO_PIN_RESET;
-  HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, pin_state);
+  if (energized)
+  {
+    HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_SET);
+  }
+  else
+  {
+    IlluminationLoad_ForceSafeOff();
+  }
 }
 
 /* Read an averaged 12-bit sample from KY-018 LDR on ADC1_IN0 (PA0). */
@@ -163,7 +172,19 @@ static void SmartLight_StepAutomaticActivation(void)
   g_last_sensor_poll_tick = now;
 
   bool qualified_trigger = AmbientDarkness_IsObserved() && ObstaclePresence_IsObserved();
-  IlluminationLoad_SetEnergized(qualified_trigger);
+  if (qualified_trigger == g_load_energized)
+  {
+    g_debounce_count = 0U;
+    return;
+  }
+
+  g_debounce_count++;
+  if (g_debounce_count >= TRIGGER_DEBOUNCE_COUNT_PROVISIONAL)
+  {
+    g_load_energized = qualified_trigger;
+    g_debounce_count = 0U;
+    IlluminationLoad_SetEnergized(g_load_energized);
+  }
 }
 /* USER CODE END 0 */
 
