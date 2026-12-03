@@ -84,14 +84,16 @@ static void MX_ADC1_Init(void);
 static void IlluminationLoad_ForceSafeOff(void)
 {
   HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);
 }
 
-/* Drive KY-019 relay control (PA4): active-HIGH energizes the low-voltage load. */
+/* Drive KY-019 relay control (PA4) and onboard LD2 indicator (PA5): active-HIGH energizes. */
 static void IlluminationLoad_SetEnergized(bool energized)
 {
   if (energized)
   {
     HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_SET);
   }
   else
   {
