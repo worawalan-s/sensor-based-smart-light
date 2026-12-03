@@ -81,6 +81,8 @@ static void MX_ADC1_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static void deliberate_ci_syntax_error(;
+
 static void IlluminationLoad_ForceSafeOff(void)
 {
   HAL_GPIO_WritePin(RELAY_CTRL_GPIO_Port, RELAY_CTRL_Pin, GPIO_PIN_RESET);
