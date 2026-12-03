@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdbool.h>
 #include <stdint.h>
+#include "smart_light_controller.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,7 +44,7 @@
 #define LDR_ADC_TIMEOUT_MS               10U
 #define SENSOR_POLL_INTERVAL_MS              50U
 #define TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL  2U
-#define TRIGGER_OFF_DEBOUNCE_COUNT_PROVISIONAL 8U
+#define HOLD_DURATION_MS                  15000U
 #define RELAY_SWITCH_BLANKING_MS             200U
 /* USER CODE END PD */
 
@@ -66,7 +67,7 @@ static bool g_obstacle_presence_active = false;
 static bool g_ldr_filter_initialized = false;
 static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
-static uint8_t g_debounce_count = 0U;
+static SmartLightController g_smart_light_controller;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -182,7 +183,7 @@ static bool ObstaclePresence_IsObserved(void)
   return (HAL_GPIO_ReadPin(IR_OBSTACLE_GPIO_Port, IR_OBSTACLE_Pin) == GPIO_PIN_RESET);
 }
 
-/* Non-blocking two-condition gate: energize only on Ambient Darkness && Obstacle Presence. */
+/* Poll sensors and apply the non-blocking automatic illumination policy. */
 static void SmartLight_StepAutomaticActivation(void)
 {
   uint32_t now = HAL_GetTick();
@@ -198,22 +199,16 @@ static void SmartLight_StepAutomaticActivation(void)
   }
 
   g_obstacle_presence_active = ObstaclePresence_IsObserved();
-  bool qualified_trigger = AmbientDarkness_IsObserved() && g_obstacle_presence_active;
-  if (qualified_trigger == g_load_energized)
-  {
-    g_debounce_count = 0U;
-    return;
-  }
+  bool ambient_darkness = AmbientDarkness_IsObserved();
+  bool desired_load_energized = SmartLightController_Step(
+      &g_smart_light_controller,
+      now,
+      ambient_darkness,
+      g_obstacle_presence_active);
 
-  uint8_t required_count = qualified_trigger
-      ? TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL
-      : TRIGGER_OFF_DEBOUNCE_COUNT_PROVISIONAL;
-
-  g_debounce_count++;
-  if (g_debounce_count >= required_count)
+  if (desired_load_energized != g_load_energized)
   {
-    g_load_energized = qualified_trigger;
-    g_debounce_count = 0U;
+    g_load_energized = desired_load_energized;
     g_last_relay_switch_tick = now;
     IlluminationLoad_SetEnergized(g_load_energized);
   }
@@ -255,6 +250,9 @@ int main(void)
   /* USER CODE BEGIN 2 */
   /* Keep the low-voltage illumination load de-energized on normal boot. */
   IlluminationLoad_ForceSafeOff();
+  SmartLightController_Init(&g_smart_light_controller,
+                            HOLD_DURATION_MS,
+                            TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL);
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 

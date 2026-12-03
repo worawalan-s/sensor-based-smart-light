@@ -32,6 +32,9 @@ jobs:
           fi
           echo "Clean - no build artifacts found."
 
+      - name: Run Host Controller Tests
+        run: make -C tests test
+
       - name: Static Code Analysis (cppcheck)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends cppcheck
