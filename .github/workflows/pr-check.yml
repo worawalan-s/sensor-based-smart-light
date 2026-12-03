@@ -21,48 +21,17 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Check for Disallowed Binaries
-        run: |
-          echo "Checking for accidental build artifacts..."
-          DISALLOWED=$(git ls-files | grep -E '\.(elf|hex|bin|o|obj|d|su|a|lib)$' || true)
-          if [ -n "$DISALLOWED" ]; then
-            echo "Error: Found disallowed build artifacts committed in git:"
-            echo "$DISALLOWED"
-            exit 1
-          fi
-          echo "Clean - no build artifacts found."
+      - name: Check for Disallowed Build Artifacts
+        run: ./scripts/ci/check-artifacts.sh
 
-      - name: Static Code Analysis (cppcheck)
+      - name: Install cppcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends cppcheck
-          # Scan project C and Header files (excluding vendor Drivers/Middlewares if added by CubeMX)
-          C_FILES=$(find . -type f \( -name "*.c" -o -name "*.h" \) ! -path "*/Drivers/*" ! -path "*/Middlewares/*" || true)
-          if [ -n "$C_FILES" ]; then
-            echo "Running cppcheck on source files..."
-            cppcheck --enable=warning,performance,portability --error-exitcode=1 \
-              --suppress=missingIncludeSystem \
-              --inline-suppr \
-              $C_FILES
-          else
-            echo "No C/H files found yet. Check passed."
-          fi
 
-      - name: Setup Arm GNU Toolchain (Cached)
+      - name: Setup Arm GNU Toolchain
         uses: carlosperate/arm-none-eabi-gcc-action@v1
         with:
-          release: '13.3.Rel1'
+          release: '14.3.Rel1'
 
-      - name: ARM GCC Toolchain Verification
-        run: |
-          arm-none-eabi-gcc --version
-          if [ -f "Core/Src/main.c" ]; then
-            echo "Checking syntax on Core/Src/main.c for Cortex-M4 target..."
-            arm-none-eabi-gcc -mcpu=cortex-m4 -mthumb -fsyntax-only \
-              -I Core/Inc \
-              -I Drivers/STM32F4xx_HAL_Driver/Inc \
-              -I Drivers/CMSIS/Device/ST/STM32F4xx/Include \
-              -I Drivers/CMSIS/Include \
-              Core/Src/main.c || true
-          else
-            echo "Core/Src/main.c not present yet. Check passed."
-          fi
+      - name: Check Firmware Syntax and Static Analysis
+        run: ./scripts/ci/check-firmware.sh
