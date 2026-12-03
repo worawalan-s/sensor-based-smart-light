@@ -34,8 +34,8 @@ typedef struct
   uint32_t last_obstacle_presence_tick_ms;
   uint8_t qualified_trigger_event_debounce_count;
   uint8_t qualified_trigger_event_debounce_progress;
-  uint8_t obstacle_presence_refresh_debounce_count;
-  uint8_t obstacle_presence_refresh_debounce_progress;
+  uint8_t obstacle_presence_assert_debounce_count;
+  uint8_t obstacle_presence_assert_debounce_progress;
   bool load_energized;
 } SmartLightController;
 /* SMART_LIGHT_CONTROLLER_TYPES_END */
@@ -54,7 +54,7 @@ typedef struct
 #define LDR_ADC_TIMEOUT_MS               10U
 #define SENSOR_POLL_INTERVAL_MS              50U
 #define TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL  2U
-#define OBSTACLE_PRESENCE_REFRESH_DEBOUNCE_COUNT_PROVISIONAL 4U
+#define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL 4U
 #define HOLD_DURATION_MS                  15000U
 #define RELAY_SWITCH_BLANKING_MS             200U
 /* USER CODE END PD */
@@ -97,16 +97,16 @@ static void MX_ADC1_Init(void);
 static void SmartLightController_Init(SmartLightController *controller,
                                       uint32_t hold_duration_ms,
                                       uint8_t qualified_trigger_event_debounce_count,
-                                      uint8_t obstacle_presence_refresh_debounce_count)
+                                      uint8_t obstacle_presence_assert_debounce_count)
 {
   controller->hold_duration_ms = hold_duration_ms;
   controller->last_obstacle_presence_tick_ms = 0U;
   controller->qualified_trigger_event_debounce_count =
       qualified_trigger_event_debounce_count;
   controller->qualified_trigger_event_debounce_progress = 0U;
-  controller->obstacle_presence_refresh_debounce_count =
-      obstacle_presence_refresh_debounce_count;
-  controller->obstacle_presence_refresh_debounce_progress = 0U;
+  controller->obstacle_presence_assert_debounce_count =
+      obstacle_presence_assert_debounce_count;
+  controller->obstacle_presence_assert_debounce_progress = 0U;
   controller->load_energized = false;
 }
 
@@ -117,23 +117,25 @@ static bool SmartLightController_Step(SmartLightController *controller,
 {
   if (controller->load_energized)
   {
+    /* Confirm raw KY-032 assertions before treating them as Obstacle Presence.
+     * Once confirmed, every sensor poll refreshes the Hold Duration. */
     if (obstacle_presence)
     {
-      if (controller->obstacle_presence_refresh_debounce_progress <
-          controller->obstacle_presence_refresh_debounce_count)
+      if (controller->obstacle_presence_assert_debounce_progress <
+          controller->obstacle_presence_assert_debounce_count)
       {
-        controller->obstacle_presence_refresh_debounce_progress++;
+        controller->obstacle_presence_assert_debounce_progress++;
       }
 
-      if (controller->obstacle_presence_refresh_debounce_progress >=
-          controller->obstacle_presence_refresh_debounce_count)
+      if (controller->obstacle_presence_assert_debounce_progress >=
+          controller->obstacle_presence_assert_debounce_count)
       {
         controller->last_obstacle_presence_tick_ms = now_ms;
       }
     }
     else
     {
-      controller->obstacle_presence_refresh_debounce_progress = 0U;
+      controller->obstacle_presence_assert_debounce_progress = 0U;
       if ((now_ms - controller->last_obstacle_presence_tick_ms) >=
           controller->hold_duration_ms)
       {
@@ -336,7 +338,7 @@ int main(void)
   SmartLightController_Init(&g_smart_light_controller,
                             HOLD_DURATION_MS,
                             TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
-                            OBSTACLE_PRESENCE_REFRESH_DEBOUNCE_COUNT_PROVISIONAL);
+                            OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL);
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 

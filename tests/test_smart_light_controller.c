@@ -14,23 +14,28 @@
     }                                                                           \
   } while (0)
 
+static bool start_hold_duration_with_qualified_trigger_event(
+    SmartLightController *controller)
+{
+  SmartLightController_Init(controller, 15000U, 2U, 4U);
+  if (SmartLightController_Step(controller, 0U, true, true))
+  {
+    return false;
+  }
+  return SmartLightController_Step(controller, 50U, true, true);
+}
+
 static bool qualified_trigger_event_energizes_after_debounce(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 2U, 4U);
-
-  CHECK(!SmartLightController_Step(&controller, 0U, true, true));
-  CHECK(SmartLightController_Step(&controller, 50U, true, true));
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
   return true;
 }
 
 static bool load_deenergizes_only_after_full_hold_duration(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 2U, 4U);
-
-  CHECK(!SmartLightController_Step(&controller, 0U, true, true));
-  CHECK(SmartLightController_Step(&controller, 50U, true, true));
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
   CHECK(SmartLightController_Step(&controller, 15049U, false, false));
   CHECK(!SmartLightController_Step(&controller, 15050U, false, false));
   return true;
@@ -39,10 +44,7 @@ static bool load_deenergizes_only_after_full_hold_duration(void)
 static bool obstacle_presence_refreshes_hold_duration_while_load_is_energized(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 2U, 4U);
-
-  CHECK(!SmartLightController_Step(&controller, 0U, true, true));
-  CHECK(SmartLightController_Step(&controller, 50U, true, true));
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
   CHECK(SmartLightController_Step(&controller, 10000U, false, true));
   CHECK(SmartLightController_Step(&controller, 10050U, false, true));
   CHECK(SmartLightController_Step(&controller, 10100U, false, true));
@@ -55,10 +57,7 @@ static bool obstacle_presence_refreshes_hold_duration_while_load_is_energized(vo
 static bool short_obstacle_presence_flicker_does_not_refresh_hold_duration(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 2U, 4U);
-
-  CHECK(!SmartLightController_Step(&controller, 0U, true, true));
-  CHECK(SmartLightController_Step(&controller, 50U, true, true));
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
   CHECK(SmartLightController_Step(&controller, 14900U, false, true));
   CHECK(SmartLightController_Step(&controller, 15049U, false, false));
   CHECK(!SmartLightController_Step(&controller, 15050U, false, false));
