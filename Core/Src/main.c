@@ -38,11 +38,12 @@
  * Ambient Darkness, so LDR_DARK_WHEN_ADC_ABOVE is 0U. */
 #define LDR_DARK_WHEN_ADC_ABOVE          0U
 #define LDR_DARK_THRESHOLD_PROVISIONAL   1500U
-#define LDR_HYSTERESIS_PROVISIONAL       150U
+#define LDR_HYSTERESIS_PROVISIONAL       250U
 #define LDR_SAMPLE_COUNT_PROVISIONAL     4U
 #define LDR_ADC_TIMEOUT_MS               10U
 #define SENSOR_POLL_INTERVAL_MS          50U
 #define TRIGGER_DEBOUNCE_COUNT_PROVISIONAL 3U
+#define RELAY_SWITCH_BLANKING_MS         200U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -58,6 +59,7 @@ UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 static uint32_t g_last_sensor_poll_tick = 0U;
+static uint32_t g_last_relay_switch_tick = 0U;
 static bool g_ambient_darkness_active = false;
 static bool g_load_energized = false;
 static uint8_t g_debounce_count = 0U;
@@ -171,6 +173,11 @@ static void SmartLight_StepAutomaticActivation(void)
   }
   g_last_sensor_poll_tick = now;
 
+  if ((now - g_last_relay_switch_tick) < RELAY_SWITCH_BLANKING_MS)
+  {
+    return;
+  }
+
   bool qualified_trigger = AmbientDarkness_IsObserved() && ObstaclePresence_IsObserved();
   if (qualified_trigger == g_load_energized)
   {
@@ -183,6 +190,7 @@ static void SmartLight_StepAutomaticActivation(void)
   {
     g_load_energized = qualified_trigger;
     g_debounce_count = 0U;
+    g_last_relay_switch_tick = now;
     IlluminationLoad_SetEnergized(g_load_energized);
   }
 }
