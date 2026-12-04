@@ -125,6 +125,14 @@ static void SmartLightController_Init(SmartLightController *controller,
   controller->load_energized = false;
 }
 
+static bool SmartLightController_IsOpticalSettleElapsed(
+    const SmartLightController *controller,
+    uint32_t now_ms)
+{
+  return (now_ms - controller->optical_settle_start_tick_ms) >=
+         controller->optical_settle_duration_ms;
+}
+
 static bool SmartLightController_ShouldEvaluateAmbientDarkness(
     const SmartLightController *controller,
     uint32_t now_ms)
@@ -136,8 +144,7 @@ static bool SmartLightController_ShouldEvaluateAmbientDarkness(
 
   if (controller->state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
   {
-    return (now_ms - controller->optical_settle_start_tick_ms) >=
-           controller->optical_settle_duration_ms;
+    return SmartLightController_IsOpticalSettleElapsed(controller, now_ms);
   }
 
   return false;
@@ -193,8 +200,7 @@ static bool SmartLightController_Step(SmartLightController *controller,
 
   if (controller->state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
   {
-    if ((now_ms - controller->optical_settle_start_tick_ms) <
-        controller->optical_settle_duration_ms)
+    if (!SmartLightController_IsOpticalSettleElapsed(controller, now_ms))
     {
       controller->load_energized = false;
       controller->qualified_trigger_event_debounce_progress = 0U;
@@ -273,14 +279,20 @@ static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
   return HAL_OK;
 }
 
+/* Reset LDR EMA smoothing and Ambient Darkness latch for fresh post-settle sampling. */
+static void AmbientDarkness_ResetFilter(void)
+{
+  g_ambient_darkness_active = false;
+  g_ldr_filter_initialized = false;
+}
+
 /* Evaluate Ambient Darkness with EMA smoothing and provisional hysteresis; fail safe on ADC error. */
 static bool AmbientDarkness_IsObserved(void)
 {
   uint16_t raw_adc = 0U;
   if (LdrSensor_ReadAveraged(&raw_adc) != HAL_OK)
   {
-    g_ambient_darkness_active = false;
-    g_ldr_filter_initialized = false;
+    AmbientDarkness_ResetFilter();
     return false;
   }
 
@@ -364,9 +376,7 @@ static void SmartLight_StepAutomaticActivation(void)
     IlluminationLoad_SetEnergized(g_load_energized);
     if (!g_load_energized)
     {
-      /* Reset LDR EMA and latch so post-settle evaluation starts from fresh ambient light. */
-      g_ambient_darkness_active = false;
-      g_ldr_filter_initialized = false;
+      AmbientDarkness_ResetFilter();
     }
   }
 }
