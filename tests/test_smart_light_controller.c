@@ -14,10 +14,16 @@
     }                                                                           \
   } while (0)
 
+static const SmartLightConfig k_default_config = {
+    .hold_duration_ms = 15000U,
+    .optical_settle_duration_ms = 1000U,
+    .qualified_trigger_event_debounce_count = 2U,
+    .obstacle_presence_assert_debounce_count = 4U};
+
 static bool start_hold_duration_with_qualified_trigger_event(
     SmartLightController *controller)
 {
-  SmartLightController_Init(controller, 15000U, 1000U, 2U, 4U);
+  SmartLightController_Init(controller, &k_default_config);
   if (SmartLightController_Step(controller, 0U, true, true))
   {
     return false;
@@ -121,7 +127,7 @@ static bool single_flickers_do_not_accumulate_into_hold_refresh(void)
 static bool light_lockout_suspends_ambient_darkness_evaluation_while_energized(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 1000U, 2U, 4U);
+  SmartLightController_Init(&controller, &k_default_config);
   CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 0U));
   CHECK(!SmartLightController_Step(&controller, 0U, true, true));
   CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 50U));
@@ -194,7 +200,7 @@ static bool still_dark_still_present_obstacle_reactivates_after_optical_settle(v
 static bool optical_settle_handles_uint32_tick_wraparound(void)
 {
   SmartLightController controller;
-  SmartLightController_Init(&controller, 15000U, 1000U, 2U, 4U);
+  SmartLightController_Init(&controller, &k_default_config);
   CHECK(!SmartLightController_Step(&controller, UINT32_MAX - 16000U, true, true));
   CHECK(SmartLightController_Step(&controller, UINT32_MAX - 15950U, true, true));
   /* Trigger tick = UINT32_MAX - 15950; expiry after +15000 = UINT32_MAX - 950 */

@@ -37,6 +37,14 @@ typedef enum
 
 typedef struct
 {
+  uint32_t hold_duration_ms;
+  uint32_t optical_settle_duration_ms;
+  uint8_t qualified_trigger_event_debounce_count;
+  uint8_t obstacle_presence_assert_debounce_count;
+} SmartLightConfig;
+
+typedef struct
+{
   SmartLightState state;
   uint32_t hold_duration_ms;
   uint32_t optical_settle_duration_ms;
@@ -106,21 +114,18 @@ static void MX_ADC1_Init(void);
 /* USER CODE BEGIN 0 */
 /* SMART_LIGHT_CONTROLLER_FUNCTIONS_BEGIN */
 static void SmartLightController_Init(SmartLightController *controller,
-                                      uint32_t hold_duration_ms,
-                                      uint32_t optical_settle_duration_ms,
-                                      uint8_t qualified_trigger_event_debounce_count,
-                                      uint8_t obstacle_presence_assert_debounce_count)
+                                      const SmartLightConfig *config)
 {
   controller->state = SMART_LIGHT_STATE_IDLE;
-  controller->hold_duration_ms = hold_duration_ms;
-  controller->optical_settle_duration_ms = optical_settle_duration_ms;
+  controller->hold_duration_ms = config->hold_duration_ms;
+  controller->optical_settle_duration_ms = config->optical_settle_duration_ms;
   controller->last_obstacle_presence_tick_ms = 0U;
   controller->optical_settle_start_tick_ms = 0U;
   controller->qualified_trigger_event_debounce_count =
-      qualified_trigger_event_debounce_count;
+      config->qualified_trigger_event_debounce_count;
   controller->qualified_trigger_event_debounce_progress = 0U;
   controller->obstacle_presence_assert_debounce_count =
-      obstacle_presence_assert_debounce_count;
+      config->obstacle_presence_assert_debounce_count;
   controller->obstacle_presence_assert_debounce_progress = 0U;
   controller->load_energized = false;
 }
@@ -417,11 +422,14 @@ int main(void)
   /* USER CODE BEGIN 2 */
   /* Keep the low-voltage illumination load de-energized on normal boot. */
   IlluminationLoad_ForceSafeOff();
-  SmartLightController_Init(&g_smart_light_controller,
-                            HOLD_DURATION_MS,
-                            OPTICAL_SETTLE_DURATION_MS_PROVISIONAL,
-                            TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
-                            OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL);
+  const SmartLightConfig controller_config = {
+      .hold_duration_ms = HOLD_DURATION_MS,
+      .optical_settle_duration_ms = OPTICAL_SETTLE_DURATION_MS_PROVISIONAL,
+      .qualified_trigger_event_debounce_count =
+          TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
+      .obstacle_presence_assert_debounce_count =
+          OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL};
+  SmartLightController_Init(&g_smart_light_controller, &controller_config);
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 
