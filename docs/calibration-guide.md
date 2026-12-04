@@ -1,91 +1,51 @@
-# Sensor Calibration Guide for Testing (Issue #6)
+# Sensor Calibration Report & Procedure (Issue #6)
 
-Follow these steps in order to measure the real LDR (`KY-018`), IR sensor (`KY-032`), and lamp reflection on the **NUCLEO-F411RE**. You do **not** need to edit any code—just flash, open the serial monitor, run the 5 short tests, and send back the results.
-
----
-
-## Step 1: Connect and Flash the Board
-
-1. Make sure the **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and the **low-voltage lamp/LED** are wired according to [README.md](../README.md) and placed in their real testing positions (so the lamp's light can reflect onto the LDR the same way it will in the demo).
-2. Plug the **NUCLEO-F411RE** into your computer with the USB cable.
-3. Open **STM32CubeIDE**, open this project, and click **Run** (or **Debug**) to build and flash the firmware onto the board.
-   *(The firmware already has `CALIBRATION_TELEMETRY_ENABLED` turned ON.)*
+This document records the real-module measurements captured on the **NUCLEO-F411RE** with the installed **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and low-voltage lamp, along with the resulting operating values applied in `Core/Src/main.c` and the reproducible calibration procedure.
 
 ---
 
-## Step 2: Open the Serial Monitor
+## 1. Recorded Hardware Observations
 
-1. Open any serial terminal (for example: **STM32CubeIDE Console**, **PuTTY**, **Tera Term**, or **Arduino Serial Monitor**).
-2. Select the **STMicroelectronics STLink Virtual COM Port** (`COMx` on Windows).
-3. Set the connection settings to:
-   - **Baud rate:** `115200`
-   - **Data bits:** `8`, **Parity:** `None`, **Stop bits:** `1` (`8N1`)
-4. You should immediately see lines printing every fraction of a second, like this:
+Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) using `CALIBRATION_TELEMETRY_ENABLED` (`1U`). On this KY-018 voltage-divider polarity (`LDR_DARK_WHEN_ADC_ABOVE = 0U`), **lower ADC counts indicate darker conditions** and **higher ADC counts indicate brighter conditions**.
 
-```text
-CAL,t=1250,STATE=IDLE,RAW=2850,ADC_OK=1,FILT=2845,DARK=0,IR=0,LAMP=0
-```
-
-### What each number means
-- **`RAW`**: Live light sensor reading (`0` to `4095`). **Lower = darker**, **Higher = brighter**.
-- **`FILT`**: Smoothed light sensor reading used by the controller.
-- **`DARK`**: `1` = controller thinks it is dark, `0` = bright.
-- **`IR`**: `1` = obstacle/hand detected in front of IR sensor, `0` = clear.
-- **`LAMP`**: `1` = lamp is ON, `0` = lamp is OFF.
-- **`STATE`**: `IDLE`, `LIGHT_ON`, or `OPTICAL_SETTLE`.
-
----
-
-## Step 3: Run the 5 Short Tests
-
-For each test, wait **5–10 seconds** so the readings settle, then copy a few lines (or write down the lowest and highest `RAW` numbers you see).
-
-### Test A — Bright Room (normal lights ON)
-1. Turn ON the normal room/hallway lights.
-2. Keep your hand **away** from the IR sensor (`IR=0`).
-3. Make sure the lamp is OFF (`LAMP=0`).
-4. Watch `RAW` and `FILT` for ~5 seconds and record them.
-
-### Test B — Dark Room (lights OFF)
-1. Turn OFF the room lights (or shade the setup to the darkness level where the lamp *should* turn on).
-2. Keep your hand **away** from the IR sensor (`IR=0`).
-3. If the lamp is ON, wait 15 seconds for it to turn OFF (`LAMP=0`, `STATE=IDLE`).
-4. Watch `RAW` and `FILT` for ~5 seconds and record them.
-
-### Test C — Dim / In-Between Light (Threshold Boundary)
-1. Adjust the lighting (or partially shade the LDR) to the **borderline brightness** where you think the lamp should just barely start turning ON.
-2. Keep `IR=0`, `LAMP=0`.
-3. Watch `RAW`, `FILT`, and `DARK` for ~10 seconds:
-   - Record the `RAW` value when it is **just bright enough** to stay off.
-   - Record the `RAW` value when it is **just dark enough** to turn on.
-   - Note whether `DARK` flickers back and forth (`0 <-> 1`).
-
-### Test D — Lamp Reflection (Lamp ON in the Dark)
-1. In the **dark** condition (Test B), wave or hold your hand in front of the IR sensor (`IR=1`) until the lamp turns **ON** (`STATE=LIGHT_ON`, `LAMP=1`).
-2. Move your hand **away** (`IR=0`) while the lamp stays ON.
-3. Watch `RAW` while `LAMP=1` and record its min/typical/max values.
-   *(This shows how much the lamp's own light reflects onto the LDR.)*
-
-### Test E — Lamp Turn-Off & Settle Time
-1. Keep watching the serial monitor right as the 15-second timer finishes and `LAMP` switches from `1` to `0` (`STATE=OPTICAL_SETTLE` → `STATE=IDLE`).
-2. **Copy and paste all serial lines** from ~1 second before `LAMP` turns `0` until ~2 seconds after `STATE=IDLE` resumes.
-   *(Using the `t=` timestamps in those lines, we can see the exact millisecond the lamp turns off and how many milliseconds it takes for `RAW` to return to the dark value from Test B.)*
-
----
-
-## Step 4: Fill This In and Send It Back
-
-You can either paste the copied serial log lines for Tests A–E, or fill in this table:
-
-| Test | `RAW` lowest | `RAW` typical | `RAW` highest | `FILT` typical | Any flickering or notes? |
+| Condition | `RAW` min | `RAW` typical | `RAW` max | `FILT` range | Observed behavior |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **A. Bright** (`LAMP=0`) | | | | | |
-| **B. Dark** (`LAMP=0`) | | | | | |
-| **C. Dim / Borderline** (`LAMP=0`) | | | | | |
-| **D. Lamp ON in Dark** (`LAMP=1`) | | | | | |
+| **Bright (ambient room lights ON, `LAMP=0`)** | `3116` | `~3175` | `3494` | `3126–3459` | `DARK=0`; direct strong illumination saturates at `4092–4095`. |
+| **Dark (ambient lights OFF, `LAMP=0`)** | `330` | `~343` | `364` | `329–350` | `DARK=1` stably with zero false clears. |
+| **Light-off transition (bright → dark)** | `440` | — | `2703` | `462–3317` | Smooth monotonic decay through the `1500–2500` band without oscillation. |
+| **Lamp-reflection (`STATE=LIGHT_ON`, `LAMP=1` in dark)** | `345` | `~348` | `421` | `362` (frozen) | Initial `421 -> 405 -> 354` reflection spike settles to `345–355` within `500 ms`; **Light Lockout** suspends Ambient Darkness evaluation while `LAMP=1`. |
+| **Post-off optical settle (`STATE=OPTICAL_SETTLE`, `LAMP=0`)** | `344` | `~346` | `351` | `362 -> 344` | `RAW` returns to the dark baseline (`344–347`) in `< 100 ms` after `LAMP` turns off (`t=1147426` → `t=1147526`). |
+| **IR obstacle sensor (`KY-032`, `PA1`)** | — | — | — | — | Occasional single-poll `IR=1` glitches observed in idle (`t=850414`, `855414`, `863164`, `1063914`); rejected by debounce. |
 
-- **IR sensor (`KY-032`) check:** Roughly how far away does it detect a hand, and does it ever flicker `IR=1` when nothing is there? `___`
-- **Test E pasted log lines (around `LAMP=1` → `LAMP=0`):**
-  ```text
-  (paste serial lines here)
-  ```
+---
+
+## 2. Calibrated Operating Values (`Core/Src/main.c`)
+
+| Parameter | Symbol | Value | Justification |
+| :--- | :--- | :--- | :--- |
+| **LDR polarity** | `LDR_DARK_WHEN_ADC_ABOVE` | `0U` | Lower ADC = darker (`~343` dark vs `~3175` bright). |
+| **Ambient Darkness threshold** | `LDR_DARK_THRESHOLD` | `1500U` | Positioned in the wide gap between dark (`330–364`) and bright (`3116–3494`), giving `> 1100` counts margin below dark and `> 1600` counts margin below bright room lighting. |
+| **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Once `DARK=1` (`FILT <= 1500`), illuminance must rise above `1750` (`1500 + 250`) to clear `DARK=0`, preventing chatter near the threshold. |
+| **ADC oversampling** | `LDR_SAMPLE_COUNT` | `4U` | Averages 4 conversions per 50 ms poll to suppress single-conversion ADC noise. |
+| **EMA smoothing** | `AmbientDarkness_IsObserved` | `3:1` (`(3*prev + raw)/4`) | Smooths transient dips/spikes before threshold comparison; reset on lamp turn-off. |
+| **Qualified Trigger Event debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Requires 2 consecutive 50 ms polls of simultaneous `DARK=1` and `IR=1` before energizing the load, rejecting single-poll `IR=1` glitches. |
+| **Obstacle Presence refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Requires 4 consecutive 50 ms `IR=1` polls to refresh Hold Duration during `STATE_LIGHT_ON`, ignoring brief noise flickers. |
+| **Hold Duration** | `HOLD_DURATION_MS` | `15000U` (`15 s`) | Confirmed in log (`t=1132220` to `t=1147426` with last refresh around `t=1132426`). |
+| **Optical settle duration** | `OPTICAL_SETTLE_DURATION_MS` | `1000U` (`1 s`) | Measured LDR recovery after `LAMP=0` is `< 100 ms` (and relay blanking is `200 ms`); `1000 ms` provides a >5x safety margin for photoresistor settling before resuming `STATE_IDLE`. |
+
+---
+
+## 3. Reproducible Calibration Procedure
+
+Any teammate can verify or re-calibrate these values on the **NUCLEO-F411RE**:
+
+1. In `Core/Src/main.c`, set `CALIBRATION_TELEMETRY_ENABLED` to `1U`.
+2. Build and flash the firmware in **STM32CubeIDE**.
+3. Open the **STMicroelectronics STLink Virtual COM Port** (`USART2`) at **115200 baud, 8N1**.
+4. Record `CAL,t=...,STATE=...,RAW=...,ADC_OK=...,FILT=...,DARK=...,IR=...,LAMP=...` lines across:
+   - **Bright** (`LAMP=0`, room lights ON)
+   - **Dark** (`LAMP=0`, target darkness)
+   - **Lamp reflection** (`STATE=LIGHT_ON`, `LAMP=1` in dark)
+   - **Post-off settle** (`STATE=OPTICAL_SETTLE` → `STATE=IDLE`)
+5. Verify `LDR_DARK_THRESHOLD` sits cleanly between dark and bright `RAW`/`FILT` ranges with `LDR_HYSTERESIS` preventing threshold chatter, and `OPTICAL_SETTLE_DURATION_MS` exceeds the observed `LAMP=1 -> 0` decay time.
+6. Set `CALIBRATION_TELEMETRY_ENABLED` back to `0U` before final deployment.
