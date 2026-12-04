@@ -28,10 +28,28 @@
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
 /* SMART_LIGHT_CONTROLLER_TYPES_BEGIN */
+typedef enum
+{
+  SMART_LIGHT_STATE_IDLE = 0U,
+  SMART_LIGHT_STATE_LIGHT_ON = 1U,
+  SMART_LIGHT_STATE_OPTICAL_SETTLE = 2U
+} SmartLightState;
+
 typedef struct
 {
   uint32_t hold_duration_ms;
+  uint32_t optical_settle_duration_ms;
+  uint8_t qualified_trigger_event_debounce_count;
+  uint8_t obstacle_presence_assert_debounce_count;
+} SmartLightConfig;
+
+typedef struct
+{
+  SmartLightState state;
+  uint32_t hold_duration_ms;
+  uint32_t optical_settle_duration_ms;
   uint32_t last_obstacle_presence_tick_ms;
+  uint32_t optical_settle_start_tick_ms;
   uint8_t qualified_trigger_event_debounce_count;
   uint8_t qualified_trigger_event_debounce_progress;
   uint8_t obstacle_presence_assert_debounce_count;
@@ -43,8 +61,8 @@ typedef struct
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Provisional threshold and noise-filtering values for Issues #3 and #4.
- * Issue #6 will calibrate these against measurements of the installed KY-018.
+/* Provisional threshold and noise-filtering values for Issues #3, #4, and #5.
+ * Issue #6 will calibrate these against measurements of the installed KY-018 and load.
  * Physical KY-018 bench test showed higher ADC in bright light and lower ADC in
  * Ambient Darkness, so LDR_DARK_WHEN_ADC_ABOVE is 0U. */
 #define LDR_DARK_WHEN_ADC_ABOVE          0U
@@ -56,6 +74,7 @@ typedef struct
 #define TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL  2U
 #define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL 4U
 #define HOLD_DURATION_MS                  15000U
+#define OPTICAL_SETTLE_DURATION_MS_PROVISIONAL 1000U
 #define RELAY_SWITCH_BLANKING_MS             200U
 /* USER CODE END PD */
 
@@ -95,19 +114,45 @@ static void MX_ADC1_Init(void);
 /* USER CODE BEGIN 0 */
 /* SMART_LIGHT_CONTROLLER_FUNCTIONS_BEGIN */
 static void SmartLightController_Init(SmartLightController *controller,
-                                      uint32_t hold_duration_ms,
-                                      uint8_t qualified_trigger_event_debounce_count,
-                                      uint8_t obstacle_presence_assert_debounce_count)
+                                      const SmartLightConfig *config)
 {
-  controller->hold_duration_ms = hold_duration_ms;
+  controller->state = SMART_LIGHT_STATE_IDLE;
+  controller->hold_duration_ms = config->hold_duration_ms;
+  controller->optical_settle_duration_ms = config->optical_settle_duration_ms;
   controller->last_obstacle_presence_tick_ms = 0U;
+  controller->optical_settle_start_tick_ms = 0U;
   controller->qualified_trigger_event_debounce_count =
-      qualified_trigger_event_debounce_count;
+      config->qualified_trigger_event_debounce_count;
   controller->qualified_trigger_event_debounce_progress = 0U;
   controller->obstacle_presence_assert_debounce_count =
-      obstacle_presence_assert_debounce_count;
+      config->obstacle_presence_assert_debounce_count;
   controller->obstacle_presence_assert_debounce_progress = 0U;
   controller->load_energized = false;
+}
+
+static bool SmartLightController_IsOpticalSettleElapsed(
+    const SmartLightController *controller,
+    uint32_t now_ms)
+{
+  return (now_ms - controller->optical_settle_start_tick_ms) >=
+         controller->optical_settle_duration_ms;
+}
+
+static bool SmartLightController_ShouldEvaluateAmbientDarkness(
+    const SmartLightController *controller,
+    uint32_t now_ms)
+{
+  if (controller->state == SMART_LIGHT_STATE_IDLE)
+  {
+    return true;
+  }
+
+  if (controller->state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
+  {
+    return SmartLightController_IsOpticalSettleElapsed(controller, now_ms);
+  }
+
+  return false;
 }
 
 static bool SmartLightController_Step(SmartLightController *controller,
@@ -115,10 +160,11 @@ static bool SmartLightController_Step(SmartLightController *controller,
                                       bool ambient_darkness,
                                       bool obstacle_presence)
 {
-  if (controller->load_energized)
+  if (controller->state == SMART_LIGHT_STATE_LIGHT_ON)
   {
-    /* Confirm raw KY-032 assertions before treating them as Obstacle Presence.
-     * Once confirmed, every sensor poll refreshes the Hold Duration. */
+    /* Light Lockout: ignore ambient_darkness while the load is energized.
+     * Confirm raw KY-032 assertions before treating them as Obstacle Presence;
+     * once confirmed, every sensor poll refreshes the Hold Duration. */
     if ((now_ms - controller->last_obstacle_presence_tick_ms) >=
         controller->hold_duration_ms)
     {
@@ -127,7 +173,10 @@ static bool SmartLightController_Step(SmartLightController *controller,
           !obstacle_presence)
       {
         controller->load_energized = false;
+        controller->state = SMART_LIGHT_STATE_OPTICAL_SETTLE;
+        controller->optical_settle_start_tick_ms = now_ms;
         controller->obstacle_presence_assert_debounce_progress = 0U;
+        controller->qualified_trigger_event_debounce_progress = 0U;
         return controller->load_energized;
       }
     }
@@ -154,6 +203,18 @@ static bool SmartLightController_Step(SmartLightController *controller,
     return controller->load_energized;
   }
 
+  if (controller->state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
+  {
+    if (!SmartLightController_IsOpticalSettleElapsed(controller, now_ms))
+    {
+      controller->load_energized = false;
+      controller->qualified_trigger_event_debounce_progress = 0U;
+      return controller->load_energized;
+    }
+
+    controller->state = SMART_LIGHT_STATE_IDLE;
+  }
+
   bool qualified_trigger_event = ambient_darkness && obstacle_presence;
 
   if (!qualified_trigger_event)
@@ -167,6 +228,7 @@ static bool SmartLightController_Step(SmartLightController *controller,
       controller->qualified_trigger_event_debounce_count)
   {
     controller->load_energized = true;
+    controller->state = SMART_LIGHT_STATE_LIGHT_ON;
     controller->last_obstacle_presence_tick_ms = now_ms;
     controller->qualified_trigger_event_debounce_progress = 0U;
   }
@@ -222,14 +284,20 @@ static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
   return HAL_OK;
 }
 
+/* Reset LDR EMA smoothing and Ambient Darkness latch for fresh post-settle sampling. */
+static void AmbientDarkness_ResetFilter(void)
+{
+  g_ambient_darkness_active = false;
+  g_ldr_filter_initialized = false;
+}
+
 /* Evaluate Ambient Darkness with EMA smoothing and provisional hysteresis; fail safe on ADC error. */
 static bool AmbientDarkness_IsObserved(void)
 {
   uint16_t raw_adc = 0U;
   if (LdrSensor_ReadAveraged(&raw_adc) != HAL_OK)
   {
-    g_ambient_darkness_active = false;
-    g_ldr_filter_initialized = false;
+    AmbientDarkness_ResetFilter();
     return false;
   }
 
@@ -293,7 +361,13 @@ static void SmartLight_StepAutomaticActivation(void)
   }
 
   g_obstacle_presence_active = ObstaclePresence_IsObserved();
-  bool ambient_darkness = AmbientDarkness_IsObserved();
+  bool ambient_darkness = false;
+  if (SmartLightController_ShouldEvaluateAmbientDarkness(
+          &g_smart_light_controller, now))
+  {
+    ambient_darkness = AmbientDarkness_IsObserved();
+  }
+
   bool desired_load_energized = SmartLightController_Step(
       &g_smart_light_controller,
       now,
@@ -305,6 +379,10 @@ static void SmartLight_StepAutomaticActivation(void)
     g_load_energized = desired_load_energized;
     g_last_relay_switch_tick = now;
     IlluminationLoad_SetEnergized(g_load_energized);
+    if (!g_load_energized)
+    {
+      AmbientDarkness_ResetFilter();
+    }
   }
 }
 /* USER CODE END 0 */
@@ -344,10 +422,14 @@ int main(void)
   /* USER CODE BEGIN 2 */
   /* Keep the low-voltage illumination load de-energized on normal boot. */
   IlluminationLoad_ForceSafeOff();
-  SmartLightController_Init(&g_smart_light_controller,
-                            HOLD_DURATION_MS,
-                            TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
-                            OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL);
+  const SmartLightConfig controller_config = {
+      .hold_duration_ms = HOLD_DURATION_MS,
+      .optical_settle_duration_ms = OPTICAL_SETTLE_DURATION_MS_PROVISIONAL,
+      .qualified_trigger_event_debounce_count =
+          TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
+      .obstacle_presence_assert_debounce_count =
+          OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL};
+  SmartLightController_Init(&g_smart_light_controller, &controller_config);
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 

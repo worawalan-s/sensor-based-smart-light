@@ -14,10 +14,16 @@
     }                                                                           \
   } while (0)
 
+static const SmartLightConfig k_default_config = {
+    .hold_duration_ms = 15000U,
+    .optical_settle_duration_ms = 1000U,
+    .qualified_trigger_event_debounce_count = 2U,
+    .obstacle_presence_assert_debounce_count = 4U};
+
 static bool start_hold_duration_with_qualified_trigger_event(
     SmartLightController *controller)
 {
-  SmartLightController_Init(controller, 15000U, 2U, 4U);
+  SmartLightController_Init(controller, &k_default_config);
   if (SmartLightController_Step(controller, 0U, true, true))
   {
     return false;
@@ -118,6 +124,101 @@ static bool single_flickers_do_not_accumulate_into_hold_refresh(void)
   return true;
 }
 
+static bool light_lockout_suspends_ambient_darkness_evaluation_while_energized(void)
+{
+  SmartLightController controller;
+  SmartLightController_Init(&controller, &k_default_config);
+  CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 0U));
+  CHECK(!SmartLightController_Step(&controller, 0U, true, true));
+  CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 50U));
+  CHECK(SmartLightController_Step(&controller, 50U, true, true));
+  CHECK(controller.state == SMART_LIGHT_STATE_LIGHT_ON);
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 50U));
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 100U));
+  CHECK(SmartLightController_Step(&controller, 100U, false, false));
+  CHECK(SmartLightController_Step(&controller, 15049U, false, false));
+  return true;
+}
+
+static bool obstacle_presence_refreshes_hold_duration_during_light_lockout(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 5000U));
+  CHECK(SmartLightController_Step(&controller, 5000U, false, true));
+  CHECK(SmartLightController_Step(&controller, 5050U, false, true));
+  CHECK(SmartLightController_Step(&controller, 5100U, false, true));
+  CHECK(SmartLightController_Step(&controller, 5150U, false, true));
+  CHECK(controller.last_obstacle_presence_tick_ms == 5150U);
+  CHECK(SmartLightController_Step(&controller, 20149U, false, false));
+  CHECK(!SmartLightController_Step(&controller, 20150U, false, false));
+  return true;
+}
+
+static bool hold_expiry_deenergizes_load_and_enters_optical_settle(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(!SmartLightController_Step(&controller, 15050U, true, false));
+  CHECK(!controller.load_energized);
+  CHECK(controller.state == SMART_LIGHT_STATE_OPTICAL_SETTLE);
+  CHECK(controller.optical_settle_start_tick_ms == 15050U);
+  return true;
+}
+
+static bool ambient_darkness_is_not_evaluated_during_optical_settle(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(!SmartLightController_Step(&controller, 15050U, false, false));
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 15050U));
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 16049U));
+  CHECK(!SmartLightController_Step(&controller, 15500U, true, true));
+  CHECK(!SmartLightController_Step(&controller, 16000U, true, true));
+  CHECK(!SmartLightController_Step(&controller, 16049U, true, true));
+  CHECK(!controller.load_energized);
+  CHECK(controller.state == SMART_LIGHT_STATE_OPTICAL_SETTLE);
+  CHECK(controller.qualified_trigger_event_debounce_progress == 0U);
+  return true;
+}
+
+static bool still_dark_still_present_obstacle_reactivates_after_optical_settle(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(!SmartLightController_Step(&controller, 15050U, false, false));
+  CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 16050U));
+  CHECK(!SmartLightController_Step(&controller, 16050U, true, true));
+  CHECK(controller.state == SMART_LIGHT_STATE_IDLE);
+  CHECK(controller.qualified_trigger_event_debounce_progress == 1U);
+  CHECK(SmartLightController_Step(&controller, 16100U, true, true));
+  CHECK(controller.load_energized);
+  CHECK(controller.state == SMART_LIGHT_STATE_LIGHT_ON);
+  return true;
+}
+
+static bool optical_settle_handles_uint32_tick_wraparound(void)
+{
+  SmartLightController controller;
+  SmartLightController_Init(&controller, &k_default_config);
+  CHECK(!SmartLightController_Step(&controller, UINT32_MAX - 16000U, true, true));
+  CHECK(SmartLightController_Step(&controller, UINT32_MAX - 15950U, true, true));
+  /* Trigger tick = UINT32_MAX - 15950; expiry after +15000 = UINT32_MAX - 950 */
+  uint32_t expiry_tick = UINT32_MAX - 950U;
+  CHECK(!SmartLightController_Step(&controller, expiry_tick, false, false));
+  CHECK(controller.state == SMART_LIGHT_STATE_OPTICAL_SETTLE);
+  /* Settle period = 1000 ms across UINT32_MAX wraparound -> completes at tick 49 */
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, UINT32_MAX));
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 48U));
+  CHECK(!SmartLightController_Step(&controller, 48U, true, true));
+  CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&controller, 49U));
+  CHECK(!SmartLightController_Step(&controller, 49U, true, true));
+  CHECK(controller.state == SMART_LIGHT_STATE_IDLE);
+  CHECK(SmartLightController_Step(&controller, 99U, true, true));
+  CHECK(controller.state == SMART_LIGHT_STATE_LIGHT_ON);
+  return true;
+}
+
 int main(void)
 {
   if (!qualified_trigger_event_energizes_after_debounce())
@@ -149,6 +250,30 @@ int main(void)
     return 1;
   }
   if (!single_flickers_do_not_accumulate_into_hold_refresh())
+  {
+    return 1;
+  }
+  if (!light_lockout_suspends_ambient_darkness_evaluation_while_energized())
+  {
+    return 1;
+  }
+  if (!obstacle_presence_refreshes_hold_duration_during_light_lockout())
+  {
+    return 1;
+  }
+  if (!hold_expiry_deenergizes_load_and_enters_optical_settle())
+  {
+    return 1;
+  }
+  if (!ambient_darkness_is_not_evaluated_during_optical_settle())
+  {
+    return 1;
+  }
+  if (!still_dark_still_present_obstacle_reactivates_after_optical_settle())
+  {
+    return 1;
+  }
+  if (!optical_settle_handles_uint32_tick_wraparound())
   {
     return 1;
   }
