@@ -146,6 +146,10 @@ static bool SmartLightController_Step(SmartLightController *controller,
         controller->last_obstacle_presence_tick_ms = now_ms;
       }
     }
+    else
+    {
+      controller->obstacle_presence_assert_debounce_progress = 0U;
+    }
 
     return controller->load_energized;
   }
