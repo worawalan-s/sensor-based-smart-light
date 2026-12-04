@@ -24,6 +24,9 @@ jobs:
       - name: Check for Disallowed Build Artifacts
         run: ./scripts/ci/check-artifacts.sh
 
+      - name: Run Host Controller Tests
+        run: make -C tests test
+
       - name: Install cppcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends cppcheck
