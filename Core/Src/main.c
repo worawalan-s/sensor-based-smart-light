@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -76,6 +77,13 @@ typedef struct
 #define HOLD_DURATION_MS                  15000U
 #define OPTICAL_SETTLE_DURATION_MS_PROVISIONAL 1000U
 #define RELAY_SWITCH_BLANKING_MS             200U
+
+/* Issue #6 calibration telemetry over USART2 (ST-LINK VCP, 115200 8N1).
+ * Set to 0U once real-module calibration values are finalized. */
+#define CALIBRATION_TELEMETRY_ENABLED        1U
+#define CALIBRATION_LOG_INTERVAL_MS          250U
+#define CALIBRATION_SETTLE_LOG_MS            100U
+#define CALIBRATION_UART_TIMEOUT_MS          20U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -98,6 +106,10 @@ static bool g_ldr_filter_initialized = false;
 static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
 static SmartLightController g_smart_light_controller;
+#if CALIBRATION_TELEMETRY_ENABLED
+static uint32_t g_last_calibration_log_tick = 0U;
+static SmartLightState g_last_logged_state = SMART_LIGHT_STATE_IDLE;
+#endif
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -385,6 +397,63 @@ static void SmartLight_StepAutomaticActivation(void)
     }
   }
 }
+
+#if CALIBRATION_TELEMETRY_ENABLED
+static const char *CalibrationTelemetry_StateName(SmartLightState state)
+{
+  switch (state)
+  {
+    case SMART_LIGHT_STATE_LIGHT_ON:
+      return "LIGHT_ON";
+    case SMART_LIGHT_STATE_OPTICAL_SETTLE:
+      return "OPTICAL_SETTLE";
+    case SMART_LIGHT_STATE_IDLE:
+    default:
+      return "IDLE";
+  }
+}
+
+/* Stream LDR/IR/FSM readings over USART2 (ST-LINK VCP) for Issue #6 calibration. */
+static void CalibrationTelemetry_LogIfDue(uint32_t now)
+{
+  SmartLightState state = g_smart_light_controller.state;
+  uint32_t interval_ms = (state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
+                             ? CALIBRATION_SETTLE_LOG_MS
+                             : CALIBRATION_LOG_INTERVAL_MS;
+  bool state_changed = (state != g_last_logged_state);
+
+  if (!state_changed && ((now - g_last_calibration_log_tick) < interval_ms))
+  {
+    return;
+  }
+
+  g_last_calibration_log_tick = now;
+  g_last_logged_state = state;
+
+  uint16_t raw_adc = 0U;
+  bool adc_ok = (LdrSensor_ReadAveraged(&raw_adc) == HAL_OK);
+
+  char line[128];
+  int len = snprintf(
+      line,
+      sizeof(line),
+      "CAL,t=%lu,STATE=%s,RAW=%u,ADC_OK=%u,FILT=%u,DARK=%u,IR=%u,LAMP=%u\r\n",
+      (unsigned long)now,
+      CalibrationTelemetry_StateName(state),
+      (unsigned int)raw_adc,
+      adc_ok ? 1U : 0U,
+      (unsigned int)g_ldr_filtered_adc,
+      g_ambient_darkness_active ? 1U : 0U,
+      g_obstacle_presence_active ? 1U : 0U,
+      g_load_energized ? 1U : 0U);
+
+  if (len > 0)
+  {
+    uint16_t tx_len = (len < (int)sizeof(line)) ? (uint16_t)len : (uint16_t)(sizeof(line) - 1U);
+    (void)HAL_UART_Transmit(&huart2, (uint8_t *)line, tx_len, CALIBRATION_UART_TIMEOUT_MS);
+  }
+}
+#endif
 /* USER CODE END 0 */
 
 /**
@@ -441,6 +510,9 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     SmartLight_StepAutomaticActivation();
+#if CALIBRATION_TELEMETRY_ENABLED
+    CalibrationTelemetry_LogIfDue(HAL_GetTick());
+#endif
   }
   /* USER CODE END 3 */
 }
