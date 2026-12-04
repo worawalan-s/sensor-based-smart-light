@@ -1,6 +1,6 @@
 # Sensor Calibration Report & Procedure (Issue #6)
 
-This document records the real-module measurements captured on the **NUCLEO-F411RE** with the installed **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and low-voltage lamp, along with the resulting operating values applied in `Core/Src/main.c` and the reproducible calibration procedure.
+This document records the real-module measurements captured on the **NUCLEO-F411RE** with the installed **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and low-voltage lamp, along with the resulting operating values applied in `Core/Src/main.c` and the reproducible calibration procedure .
 
 ---
 
