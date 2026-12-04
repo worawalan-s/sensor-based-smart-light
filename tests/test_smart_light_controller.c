@@ -64,6 +64,31 @@ static bool short_obstacle_presence_flicker_does_not_refresh_hold_duration(void)
   return true;
 }
 
+static bool unconfirmed_obstacle_presence_at_hold_expiry_does_not_delay_shutdown(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(SmartLightController_Step(&controller, 14850U, false, true));
+  CHECK(SmartLightController_Step(&controller, 14900U, false, true));
+  CHECK(SmartLightController_Step(&controller, 14950U, false, true));
+  CHECK(!SmartLightController_Step(&controller, 15050U, false, true));
+  CHECK(controller.obstacle_presence_assert_debounce_progress == 0U);
+  return true;
+}
+
+static bool confirmed_obstacle_presence_before_hold_expiry_refreshes_timer(void)
+{
+  SmartLightController controller;
+  CHECK(start_hold_duration_with_qualified_trigger_event(&controller));
+  CHECK(SmartLightController_Step(&controller, 14850U, false, true));
+  CHECK(SmartLightController_Step(&controller, 14900U, false, true));
+  CHECK(SmartLightController_Step(&controller, 14950U, false, true));
+  CHECK(SmartLightController_Step(&controller, 15000U, false, true));
+  CHECK(SmartLightController_Step(&controller, 29999U, false, false));
+  CHECK(!SmartLightController_Step(&controller, 30000U, false, false));
+  return true;
+}
+
 int main(void)
 {
   if (!qualified_trigger_event_energizes_after_debounce())
@@ -79,6 +104,14 @@ int main(void)
     return 1;
   }
   if (!short_obstacle_presence_flicker_does_not_refresh_hold_duration())
+  {
+    return 1;
+  }
+  if (!unconfirmed_obstacle_presence_at_hold_expiry_does_not_delay_shutdown())
+  {
+    return 1;
+  }
+  if (!confirmed_obstacle_presence_before_hold_expiry_refreshes_timer())
   {
     return 1;
   }

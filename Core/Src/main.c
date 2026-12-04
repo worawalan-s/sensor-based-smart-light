@@ -119,6 +119,19 @@ static bool SmartLightController_Step(SmartLightController *controller,
   {
     /* Confirm raw KY-032 assertions before treating them as Obstacle Presence.
      * Once confirmed, every sensor poll refreshes the Hold Duration. */
+    if ((now_ms - controller->last_obstacle_presence_tick_ms) >=
+        controller->hold_duration_ms)
+    {
+      if ((controller->obstacle_presence_assert_debounce_progress <
+           controller->obstacle_presence_assert_debounce_count) ||
+          !obstacle_presence)
+      {
+        controller->load_energized = false;
+        controller->obstacle_presence_assert_debounce_progress = 0U;
+        return controller->load_energized;
+      }
+    }
+
     if (obstacle_presence)
     {
       if (controller->obstacle_presence_assert_debounce_progress <
@@ -133,15 +146,7 @@ static bool SmartLightController_Step(SmartLightController *controller,
         controller->last_obstacle_presence_tick_ms = now_ms;
       }
     }
-    else
-    {
-      controller->obstacle_presence_assert_debounce_progress = 0U;
-      if ((now_ms - controller->last_obstacle_presence_tick_ms) >=
-          controller->hold_duration_ms)
-      {
-        controller->load_energized = false;
-      }
-    }
+
     return controller->load_energized;
   }
 
