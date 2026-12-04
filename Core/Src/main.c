@@ -79,7 +79,8 @@ typedef struct
 #define RELAY_SWITCH_BLANKING_MS         200U
 
 /* Issue #6 calibration telemetry over USART2 (ST-LINK VCP, 115200 8N1).
- * Set to 1U to re-capture raw/filtered calibration logs on hardware. */
+ * Set to 1U only during bench calibration (adds extra ADC reads and
+ * blocking UART TX up to CALIBRATION_UART_TIMEOUT_MS per log line). */
 #define CALIBRATION_TELEMETRY_ENABLED    0U
 #define CALIBRATION_LOG_INTERVAL_MS          250U
 #define CALIBRATION_SETTLE_LOG_MS            100U
