@@ -6,7 +6,7 @@ This document records the real-module measurements captured on the **NUCLEO-F411
 
 ## 1. Recorded Hardware Observations
 
-Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) using `CALIBRATION_TELEMETRY_ENABLED` (`1U`). On this KY-018 voltage-divider polarity (`LDR_DARK_WHEN_ADC_ABOVE = 0U`), **lower ADC counts indicate darker conditions** and **higher ADC counts indicate brighter conditions**.
+Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) using  `CALIBRATION_TELEMETRY_ENABLED` (`1U`). On this KY-018 voltage-divider polarity (`LDR_DARK_WHEN_ADC_ABOVE = 0U`), **lower ADC counts indicate darker conditions** and **higher ADC counts indicate brighter conditions**.
 
 | Condition | `RAW` min | `RAW` typical | `RAW` max | `FILT` range | Observed behavior |
 | :--- | :--- | :--- | :--- | :--- | :--- |
