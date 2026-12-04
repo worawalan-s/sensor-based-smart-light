@@ -103,10 +103,11 @@ The system operates using a non-blocking Finite State Machine (utilizing `HAL_Ge
 
 ### Optical Feedback Protection (Light Lockout)
 When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicating daytime. To eliminate rapid ON/OFF oscillation:
-- While in `STATE_LIGHT_ON`, the system applies **Light Lockout**, suspending LDR state evaluation.
-- The lamp state is governed strictly by the countdown timer (Hold Duration) and Obstacle Presence refresh.
-- While Obstacle Presence remains asserted, it refreshes the Hold Duration, so timeout cannot occur until presence clears.
-- Once the hold duration elapses and the relay opens (lamp turns OFF), the system enters `STATE_OPTICAL_SETTLE`; LDR sampling resumes only after the optical settle period. A later Qualified Trigger Event may then activate the lamp again.
+- While in `STATE_LIGHT_ON`, the system applies **Light Lockout**, suspending LDR ADC sampling and **Ambient Darkness** evaluation.
+- The illumination load remains governed strictly by the **Hold Duration** countdown (`15000 ms` default) and **Obstacle Presence** refresh (confirmed assertions continue to refresh Hold Duration during Light Lockout).
+- When the Hold Duration expires, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR smoothing filter and Ambient Darkness latch, and enters `STATE_OPTICAL_SETTLE` (provisional `1000 ms` settle period, pending calibration against the physical modules in Issue #6).
+- During `STATE_OPTICAL_SETTLE`, no LDR sampling or Ambient Darkness decision is made, preventing residual lamp turn-off transients from accumulating toward a trigger.
+- After the optical settle period elapses, the FSM transitions to `STATE_IDLE` and resumes Ambient Darkness evaluation; a still-dark, still-present obstacle can then satisfy a new **Qualified Trigger Event** and energize the load again.
 
 ---
 
