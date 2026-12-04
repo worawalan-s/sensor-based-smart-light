@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -61,21 +62,29 @@ typedef struct
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* Provisional threshold and noise-filtering values for Issues #3, #4, and #5.
- * Issue #6 will calibrate these against measurements of the installed KY-018 and load.
- * Physical KY-018 bench test showed higher ADC in bright light and lower ADC in
- * Ambient Darkness, so LDR_DARK_WHEN_ADC_ABOVE is 0U. */
+/* Calibrated operating values from Issue #6 real-module measurements.
+ * Physical KY-018 divider on this hardware produces lower ADC counts under
+ * Ambient Darkness (~330-364 dark vs ~3116-3494 bright), so
+ * LDR_DARK_WHEN_ADC_ABOVE is 0U. */
 #define LDR_DARK_WHEN_ADC_ABOVE          0U
-#define LDR_DARK_THRESHOLD_PROVISIONAL   1800U
-#define LDR_HYSTERESIS_PROVISIONAL       250U
-#define LDR_SAMPLE_COUNT_PROVISIONAL     4U
+#define LDR_DARK_THRESHOLD               1500U
+#define LDR_HYSTERESIS                   250U
+#define LDR_SAMPLE_COUNT                 4U
 #define LDR_ADC_TIMEOUT_MS               10U
-#define SENSOR_POLL_INTERVAL_MS              50U
-#define TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL  2U
-#define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL 4U
-#define HOLD_DURATION_MS                  15000U
-#define OPTICAL_SETTLE_DURATION_MS_PROVISIONAL 1000U
-#define RELAY_SWITCH_BLANKING_MS             200U
+#define SENSOR_POLL_INTERVAL_MS          50U
+#define TRIGGER_ON_DEBOUNCE_COUNT        2U
+#define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT 4U
+#define HOLD_DURATION_MS                 15000U
+#define OPTICAL_SETTLE_DURATION_MS       1000U
+#define RELAY_SWITCH_BLANKING_MS         200U
+
+/* Issue #6 calibration telemetry over USART2 (ST-LINK VCP, 115200 8N1).
+ * Set to 1U only during bench calibration (adds extra ADC reads and
+ * blocking UART TX up to CALIBRATION_UART_TIMEOUT_MS per log line). */
+#define CALIBRATION_TELEMETRY_ENABLED    0U
+#define CALIBRATION_LOG_INTERVAL_MS          250U
+#define CALIBRATION_SETTLE_LOG_MS            100U
+#define CALIBRATION_UART_TIMEOUT_MS          20U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -98,6 +107,10 @@ static bool g_ldr_filter_initialized = false;
 static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
 static SmartLightController g_smart_light_controller;
+#if CALIBRATION_TELEMETRY_ENABLED
+static uint32_t g_last_calibration_log_tick = 0U;
+static SmartLightState g_last_logged_state = SMART_LIGHT_STATE_IDLE;
+#endif
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -262,7 +275,7 @@ static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
 {
   uint32_t sum = 0U;
 
-  for (uint32_t i = 0U; i < LDR_SAMPLE_COUNT_PROVISIONAL; i++)
+  for (uint32_t i = 0U; i < LDR_SAMPLE_COUNT; i++)
   {
     if (HAL_ADC_Start(&hadc1) != HAL_OK)
     {
@@ -280,7 +293,7 @@ static HAL_StatusTypeDef LdrSensor_ReadAveraged(uint16_t *out_adc)
     (void)HAL_ADC_Stop(&hadc1);
   }
 
-  *out_adc = (uint16_t)(sum / LDR_SAMPLE_COUNT_PROVISIONAL);
+  *out_adc = (uint16_t)(sum / LDR_SAMPLE_COUNT);
   return HAL_OK;
 }
 
@@ -291,7 +304,7 @@ static void AmbientDarkness_ResetFilter(void)
   g_ldr_filter_initialized = false;
 }
 
-/* Evaluate Ambient Darkness with EMA smoothing and provisional hysteresis; fail safe on ADC error. */
+/* Evaluate Ambient Darkness with EMA smoothing and calibrated hysteresis; fail safe on ADC error. */
 static bool AmbientDarkness_IsObserved(void)
 {
   uint16_t raw_adc = 0U;
@@ -314,22 +327,22 @@ static bool AmbientDarkness_IsObserved(void)
   uint16_t adc_value = g_ldr_filtered_adc;
 
 #if LDR_DARK_WHEN_ADC_ABOVE
-  if (!g_ambient_darkness_active && (adc_value >= LDR_DARK_THRESHOLD_PROVISIONAL))
+  if (!g_ambient_darkness_active && (adc_value >= LDR_DARK_THRESHOLD))
   {
     g_ambient_darkness_active = true;
   }
   else if (g_ambient_darkness_active &&
-           (adc_value < (LDR_DARK_THRESHOLD_PROVISIONAL - LDR_HYSTERESIS_PROVISIONAL)))
+           (adc_value < (LDR_DARK_THRESHOLD - LDR_HYSTERESIS)))
   {
     g_ambient_darkness_active = false;
   }
 #else
-  if (!g_ambient_darkness_active && (adc_value <= LDR_DARK_THRESHOLD_PROVISIONAL))
+  if (!g_ambient_darkness_active && (adc_value <= LDR_DARK_THRESHOLD))
   {
     g_ambient_darkness_active = true;
   }
   else if (g_ambient_darkness_active &&
-           (adc_value > (LDR_DARK_THRESHOLD_PROVISIONAL + LDR_HYSTERESIS_PROVISIONAL)))
+           (adc_value > (LDR_DARK_THRESHOLD + LDR_HYSTERESIS)))
   {
     g_ambient_darkness_active = false;
   }
@@ -385,6 +398,63 @@ static void SmartLight_StepAutomaticActivation(void)
     }
   }
 }
+
+#if CALIBRATION_TELEMETRY_ENABLED
+static const char *CalibrationTelemetry_StateName(SmartLightState state)
+{
+  switch (state)
+  {
+    case SMART_LIGHT_STATE_LIGHT_ON:
+      return "LIGHT_ON";
+    case SMART_LIGHT_STATE_OPTICAL_SETTLE:
+      return "OPTICAL_SETTLE";
+    case SMART_LIGHT_STATE_IDLE:
+    default:
+      return "IDLE";
+  }
+}
+
+/* Stream LDR/IR/FSM readings over USART2 (ST-LINK VCP) for Issue #6 calibration. */
+static void CalibrationTelemetry_LogIfDue(uint32_t now)
+{
+  SmartLightState state = g_smart_light_controller.state;
+  uint32_t interval_ms = (state == SMART_LIGHT_STATE_OPTICAL_SETTLE)
+                             ? CALIBRATION_SETTLE_LOG_MS
+                             : CALIBRATION_LOG_INTERVAL_MS;
+  bool state_changed = (state != g_last_logged_state);
+
+  if (!state_changed && ((now - g_last_calibration_log_tick) < interval_ms))
+  {
+    return;
+  }
+
+  g_last_calibration_log_tick = now;
+  g_last_logged_state = state;
+
+  uint16_t raw_adc = 0U;
+  bool adc_ok = (LdrSensor_ReadAveraged(&raw_adc) == HAL_OK);
+
+  char line[128];
+  int len = snprintf(
+      line,
+      sizeof(line),
+      "CAL,t=%lu,STATE=%s,RAW=%u,ADC_OK=%u,FILT=%u,DARK=%u,IR=%u,LAMP=%u\r\n",
+      (unsigned long)now,
+      CalibrationTelemetry_StateName(state),
+      (unsigned int)raw_adc,
+      adc_ok ? 1U : 0U,
+      (unsigned int)g_ldr_filtered_adc,
+      g_ambient_darkness_active ? 1U : 0U,
+      g_obstacle_presence_active ? 1U : 0U,
+      g_load_energized ? 1U : 0U);
+
+  if (len > 0)
+  {
+    uint16_t tx_len = (len < (int)sizeof(line)) ? (uint16_t)len : (uint16_t)(sizeof(line) - 1U);
+    (void)HAL_UART_Transmit(&huart2, (uint8_t *)line, tx_len, CALIBRATION_UART_TIMEOUT_MS);
+  }
+}
+#endif
 /* USER CODE END 0 */
 
 /**
@@ -424,11 +494,11 @@ int main(void)
   IlluminationLoad_ForceSafeOff();
   const SmartLightConfig controller_config = {
       .hold_duration_ms = HOLD_DURATION_MS,
-      .optical_settle_duration_ms = OPTICAL_SETTLE_DURATION_MS_PROVISIONAL,
+      .optical_settle_duration_ms = OPTICAL_SETTLE_DURATION_MS,
       .qualified_trigger_event_debounce_count =
-          TRIGGER_ON_DEBOUNCE_COUNT_PROVISIONAL,
+          TRIGGER_ON_DEBOUNCE_COUNT,
       .obstacle_presence_assert_debounce_count =
-          OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT_PROVISIONAL};
+          OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT};
   SmartLightController_Init(&g_smart_light_controller, &controller_config);
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
@@ -441,6 +511,9 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     SmartLight_StepAutomaticActivation();
+#if CALIBRATION_TELEMETRY_ENABLED
+    CalibrationTelemetry_LogIfDue(HAL_GetTick());
+#endif
   }
   /* USER CODE END 3 */
 }
