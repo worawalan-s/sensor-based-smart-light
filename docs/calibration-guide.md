@@ -1,12 +1,12 @@
 # Sensor Calibration Report & Procedure (Issue #6)
 
-This document records the real-module measurements captured on the **NUCLEO-F411RE** with the installed **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and low-voltage lamp, along with the resulting operating values applied in `Core/Src/main.c` and the reproducible calibration procedure .
+This document records the real-module measurements captured on the **NUCLEO-F411RE** with the installed **KY-018 (LDR)**, **KY-032 (IR)**, **KY-019 (Relay)**, and low-voltage lamp, along with the resulting operating values applied in `Core/Src/main.c` and the reproducible calibration procedure.
 
 ---
 
 ## 1. Recorded Hardware Observations
 
-Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) using  `CALIBRATION_TELEMETRY_ENABLED` (`1U`). On this KY-018 voltage-divider polarity (`LDR_DARK_WHEN_ADC_ABOVE = 0U`), **lower ADC counts indicate darker conditions** and **higher ADC counts indicate brighter conditions**.
+Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) using `CALIBRATION_TELEMETRY_ENABLED` (`1U`). On this KY-018 voltage-divider polarity (`LDR_DARK_WHEN_ADC_ABOVE = 0U`), **lower ADC counts indicate darker conditions** and **higher ADC counts indicate brighter conditions**.
 
 | Condition | `RAW` min | `RAW` typical | `RAW` max | `FILT` range | Observed behavior |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -28,10 +28,12 @@ Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) u
 | **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Once `DARK=1` (`FILT <= 1500`), illuminance must rise above `1750` (`1500 + 250`) to clear `DARK=0`, preventing chatter near the threshold. |
 | **ADC oversampling** | `LDR_SAMPLE_COUNT` | `4U` | Averages 4 conversions per 50 ms poll to suppress single-conversion ADC noise. |
 | **EMA smoothing** | `AmbientDarkness_IsObserved` | `3:1` (`(3*prev + raw)/4`) | Smooths transient dips/spikes before threshold comparison; reset on lamp turn-off. |
+| **Sensor poll interval** | `SENSOR_POLL_INTERVAL_MS` | `50U` (`50 ms`) | Non-blocking `HAL_GetTick()` polling cadence for LDR and IR evaluation. |
 | **Qualified Trigger Event debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Requires 2 consecutive 50 ms polls of simultaneous `DARK=1` and `IR=1` before energizing the load, rejecting single-poll `IR=1` glitches. |
 | **Obstacle Presence refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Requires 4 consecutive 50 ms `IR=1` polls to refresh Hold Duration during `STATE_LIGHT_ON`, ignoring brief noise flickers. |
 | **Hold Duration** | `HOLD_DURATION_MS` | `15000U` (`15 s`) | Confirmed in log (`t=1132220` to `t=1147426` with last refresh around `t=1132426`). |
 | **Optical settle duration** | `OPTICAL_SETTLE_DURATION_MS` | `1000U` (`1 s`) | Measured LDR recovery after `LAMP=0` is `< 100 ms` (and relay blanking is `200 ms`); `1000 ms` provides a >5x safety margin for photoresistor settling before resuming `STATE_IDLE`. |
+| **Relay switch blanking** | `RELAY_SWITCH_BLANKING_MS` | `200U` (`200 ms`) | Post-switch polling pause while de-energized to avoid relay switching transients. |
 
 ---
 
