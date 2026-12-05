@@ -75,12 +75,13 @@ This normally-open path keeps the load disconnected whenever the relay is de-ene
 - Configure `PA0` and `PA1` per the CubeMX Configuration table above.
 - Set the `PA4` output latch LOW before configuring it as a push-pull GPIO output. It must remain LOW through normal startup so the relay cannot pulse ON during initialization.
 - The relay must remain de-energized during reset and programming on the tested hardware. Revalidate this behavior if the KY-019 module is replaced.
+- **Onboard diagnostic & telemetry pins:** `PA5` (`LD2`, active-HIGH) mirrors the `PA4` load state during bench testing, and `PA2`/`PA3` (`USART2` ST-LINK Virtual COM Port, `115200 8N1`) carries optional calibration telemetry (`CALIBRATION_TELEMETRY_ENABLED`).
 
 ---
 
 ## 🧠 System Architecture & Finite State Machine (FSM)
 
-The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing), paired with an **ESP32-S3** Wi-Fi bridge connected to **NETPIE** and **NETPIE Freeboard** for cloud telemetry and **Remote Override**:
+The firmware runs a non-blocking Finite State Machine using `HAL_GetTick()` for deterministic timing, with **Remote Override** and cloud telemetry over an **ESP32-S3** Wi-Fi bridge (NETPIE / Freeboard) specified in `ADR-0002` for integration:
 
 ```
                     Qualified Trigger Event
@@ -96,18 +97,45 @@ The system operates using a non-blocking Finite State Machine (utilizing `HAL_Ge
        |                                             ^
        | CMD,OV,AUTO (if OFF)                        | CMD,OV,AUTO (if ON)
        |                                             |
-       +-------- +-----------------------+ ----------+
-                 | STATE_REMOTE_OVERRIDE |  <--- CMD,OV,ON / CMD,OV,OFF (from any state)
-                 +-----------------------+
+       +-------- +-----------------------------------+----+
+                 | STATE_REMOTE_OVERRIDE [Planned - #13]  | <--- CMD,OV,ON / CMD,OV,OFF
+                 +----------------------------------------+
 ```
 
-### Optical Feedback Protection (Light Lockout)
-When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicating daytime. To eliminate rapid ON/OFF oscillation:
-- While in `STATE_LIGHT_ON`, the system applies **Light Lockout**, suspending LDR ADC sampling and **Ambient Darkness** evaluation.
-- The illumination load remains governed strictly by the **Hold Duration** countdown (`15000 ms` default) and **Obstacle Presence** refresh (confirmed assertions continue to refresh Hold Duration during Light Lockout).
-- When the Hold Duration expires, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR smoothing filter and Ambient Darkness latch, and enters `STATE_OPTICAL_SETTLE` (provisional `1000 ms` settle period, pending calibration against the physical modules in Issue #6).
-- During `STATE_OPTICAL_SETTLE`, no LDR sampling or Ambient Darkness decision is made, preventing residual lamp turn-off transients from accumulating toward a trigger.
-- After the optical settle period elapses, the FSM transitions to `STATE_IDLE` and resumes Ambient Darkness evaluation; a still-dark, still-present obstacle can then satisfy a new **Qualified Trigger Event** and energize the load again.
+### Implemented Local FSM (`Core/Src/main.c`) & Light Lockout
+Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_LIGHT_ON`, `SMART_LIGHT_STATE_OPTICAL_SETTLE`):
+- **Normal Boot (`STATE_IDLE`):** The system initializes in `STATE_IDLE` with `PA4` (`RELAY_CTRL`) and `PA5` (`LD2`) forced LOW. Every `50 ms` (`SENSOR_POLL_INTERVAL_MS`), it polls `PA1` (**Obstacle Presence**) and `PA0` (**Ambient Darkness** via 4-sample averaged ADC1 + 3:1 EMA filter with hysteresis). When both conditions hold for `2` consecutive polls (`100 ms`, `TRIGGER_ON_DEBOUNCE_COUNT`), a **Qualified Trigger Event** energizes the load and enters `STATE_LIGHT_ON`.
+- **Light Lockout (`STATE_LIGHT_ON`):** When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicate bright ambient light. While in `STATE_LIGHT_ON`, the system suspends automatic **Ambient Darkness** evaluation (`AmbientDarkness_IsObserved()` is skipped). The load remains governed strictly by the **Hold Duration** (`15000 ms`, `HOLD_DURATION_MS`) and **Obstacle Presence** refresh (requiring `4` consecutive asserted polls, `200 ms`, `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT`, to reject single-poll IR glitches before refreshing).
+- **Post-Off Optical Settling (`STATE_OPTICAL_SETTLE`):** When Hold Duration expires without confirmed Obstacle Presence, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR EMA filter and Ambient Darkness latch (`AmbientDarkness_ResetFilter()`), and enters `STATE_OPTICAL_SETTLE` for `1000 ms` (`OPTICAL_SETTLE_DURATION_MS`). During the initial `200 ms` `RELAY_SWITCH_BLANKING_MS` after turn-off (and at boot), all automatic sensor polling (`PA0` and `PA1`) is paused; for the full `1000 ms` settle window, automatic Ambient Darkness evaluation and trigger accumulation remain suspended (unless optional `CALIBRATION_TELEMETRY_ENABLED` bench logging is explicitly enabled). Once `1000 ms` elapses, the FSM returns to `STATE_IDLE` so a still-dark, still-present obstacle can trigger a fresh activation.
+
+### Remote Override & Fail-Safe (`ADR-0002`, Planned — Issue #13)
+As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md) (`USART1` `PA9`/`PA10` is configured in CubeMX, while the command parser and override state are scheduled for Issue #13):
+- `CMD,OV,ON` or `CMD,OV,OFF` over `USART1` (`115200 8N1`) transitions from any state into `STATE_REMOTE_OVERRIDE`, forcing the illumination load ON or OFF independently of local sensors and Hold Duration; STM32 replies with `ACK,<CMD>` and publishes `STAT,...` telemetry every `500 ms` and on state/override changes.
+- `CMD,OV,AUTO` (or a `10 s` bridge heartbeat timeout without `CMD,PING` / valid traffic, or Wi-Fi/NETPIE disconnect) exits `STATE_REMOTE_OVERRIDE`: returning via `STATE_OPTICAL_SETTLE` when the load was forced ON (preserving **Light Lockout**), or directly to `STATE_IDLE` when forced OFF.
+
+---
+
+## 📊 Calibrated Operating Values & Calibration Procedure
+
+Real-module bench measurements were captured over `USART2` (`115200 8N1`) on the **NUCLEO-F411RE** with the installed **KY-018**, **KY-032**, **KY-019**, and low-voltage lamp (see full logs and rationale in [docs/calibration-guide.md](docs/calibration-guide.md)).
+
+### Measured Module Behavior
+- **KY-018 (LDR, `PA0`):** Divider polarity produces lower ADC counts in **Ambient Darkness** (`RAW 330–364`, typical `~343`) and higher counts in bright room light (`RAW 3116–3494`, typical `~3175`).
+- **Lamp Reflection & Optical Settle:** Under `STATE_LIGHT_ON` (`LAMP=1` in dark), initial reflection (`421 -> 405 -> 354`) settles to `345–355` while **Light Lockout** suspends LDR evaluation. After `LAMP` turns OFF, `RAW` recovers to the dark baseline (`344–347`) in `< 100 ms`.
+- **KY-032 (IR, `PA1`):** Occasional single-poll `IR=1` glitches observed in idle are rejected by the consecutive-poll debounce filters.
+
+### Calibrated Operating Summary
+The full `#define` parameter table, justification, and recorded telemetry are maintained in [docs/calibration-guide.md](docs/calibration-guide.md) (synchronized with [Core/Src/main.c](Core/Src/main.c)):
+- **Ambient Darkness & Hysteresis:** Lower ADC = darker (`LDR_DARK_WHEN_ADC_ABOVE = 0U`); asserts **Ambient Darkness** at filtered ADC `≤ 1500` (`LDR_DARK_THRESHOLD`) and clears above `1750` (`+250` `LDR_HYSTERESIS`).
+- **ADC Filtering & Polling:** `4`-sample ADC averaging (`LDR_SAMPLE_COUNT = 4U`) combined with `3:1` EMA smoothing (`AmbientDarkness_IsObserved()`) on a `50 ms` cadence (`SENSOR_POLL_INTERVAL_MS`).
+- **Debounce Policy:** `2` consecutive `50 ms` polls (`100 ms`) for **Qualified Trigger Event** activation; `4` consecutive `50 ms` polls (`200 ms`) for **Obstacle Presence** Hold Duration refresh.
+- **Hold Duration & Optical Settle:** `15000 ms` (`15 s`) retriggerable **Hold Duration**, `1000 ms` (`1 s`) post-off **optical settle period** (`> 10×` over `< 100 ms` LDR decay; `5×` over `200 ms` `RELAY_SWITCH_BLANKING_MS`).
+
+### Calibration Procedure (Summary)
+1. Set `#define CALIBRATION_TELEMETRY_ENABLED 1U` in [Core/Src/main.c](Core/Src/main.c), build, and flash the NUCLEO-F411RE.
+2. Connect a serial terminal to the **STLink Virtual COM Port** (`USART2`, `115200 8N1`).
+3. Capture `CAL,t=...,STATE=...,RAW=...,ADC_OK=...,FILT=...,DARK=...,IR=...,LAMP=...` logs across **Bright**, **Dark**, **Lamp reflection** (`STATE_LIGHT_ON`), and **Post-off settle** (`STATE_OPTICAL_SETTLE` → `STATE_IDLE`).
+4. Adjust thresholds if hardware modules change, then set `CALIBRATION_TELEMETRY_ENABLED` back to `0U` before committing/deploying. Full details are in [docs/calibration-guide.md](docs/calibration-guide.md).
 
 ---
 
@@ -118,17 +146,23 @@ sensor-based-smart-light/
 ├── .github/
 │   ├── pull_request_template.md        # Pull request template with safety checklist
 │   └── workflows/
-│       └── pr-check.yml                # CI workflow verifying binaries, linting, & syntax
+│       └── pr-check.yml                # CI workflow (artifacts, host tests, syntax, cppcheck)
 ├── .gitignore                          # Excludes build artifacts (Debug/, *.elf, *.hex)
 ├── AGENTS.md                           # Agent workflow and documentation pointers
-├── README.md                           # System documentation and wiring guide
 ├── GLOSSARY.md                         # Ubiquitous domain language definitions
+├── README.md                           # System documentation, wiring, FSM, and calibrated values
+├── sensor-based-smart-light.ioc        # STM32CubeMX project configuration (NUCLEO-F411RE)
+├── Core/                               # Application headers, startup assembly, & main.c FSM
+├── Drivers/                            # ST CMSIS & STM32F4xx HAL drivers
 ├── docs/
 │   ├── agents/                         # Issue-tracker, labels, and domain-doc conventions
-│   ├── team-work-plan.md               # 3-person phases, ownership, and workflow
-│   └── adr/
-│       └── 0001-target-nucleo-f411re.md  # Architectural decision record for MCU selection
-└── (STM32CubeIDE project files: .ioc, Core/, Drivers/ generated via STM32CubeMX)
+│   ├── adr/
+│   │   ├── 0001-target-nucleo-f411re.md
+│   │   └── 0002-esp32-s3-wifi-bridge-uart.md
+│   ├── calibration-guide.md            # Issue #6 real-module measurements & calibration procedure
+│   └── team-work-plan.md               # 3-person phases, ownership, and workflow
+├── scripts/ci/                         # CI artifact and firmware syntax/cppcheck scripts
+└── tests/                              # Host C11 unit tests for SmartLightController FSM
 ```
 
 ---
@@ -140,11 +174,16 @@ sensor-based-smart-light/
    git clone https://github.com/worawalan-s/sensor-based-smart-light.git
    cd sensor-based-smart-light
    ```
-2. **Open / Initialize the Project**:
+2. **Open & Build the Project**:
    - Launch **STM32CubeIDE**.
-   - Select `File` -> `Open Projects from File System...` and choose this folder.
-   - When generating code via STM32CubeMX: Select target MCU **NUCLEO-F411RE** (`STM32F411RETx`) and save the `.ioc` configuration in the project root.
-3. **Development Guidelines**:
+   - Select `File` -> `Open Projects from File System...` and choose this repository root folder.
+   - Build (`Project` -> `Build Project`) and flash/debug on **NUCLEO-F411RE** via ST-LINK.
+3. **Run Local Verification**:
+   ```bash
+   make -C tests test
+   ./scripts/ci/check-artifacts.sh
+   ```
+4. **Development Guidelines**:
    - Implement custom logic exclusively inside `/* USER CODE BEGIN ... */` and `/* USER CODE END ... */` comment blocks in `Core/Src/main.c` so changes persist across CubeMX code regenerations.
    - Never commit build output directories (`Debug/`, `Release/`) or binary files.
 
@@ -152,6 +191,7 @@ sensor-based-smart-light/
 
 ## 📚 References & Decisions
 - Domain Glossary: [GLOSSARY.md](GLOSSARY.md)
+- Sensor Calibration Report & Procedure: [docs/calibration-guide.md](docs/calibration-guide.md)
 - Architectural Decision Records:
   - [docs/adr/0001-target-nucleo-f411re.md](docs/adr/0001-target-nucleo-f411re.md)
   - [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md)
