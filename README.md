@@ -81,7 +81,7 @@ This normally-open path keeps the load disconnected whenever the relay is de-ene
 
 ## 🧠 System Architecture & Finite State Machine (FSM)
 
-The system operates using a non-blocking Finite State Machine (utilizing `HAL_GetTick()` for deterministic timing), paired with an **ESP32-S3** Wi-Fi bridge connected to **NETPIE** and **NETPIE Freeboard** for cloud telemetry and **Remote Override**:
+The firmware runs a non-blocking Finite State Machine using `HAL_GetTick()` for deterministic timing, with **Remote Override** and cloud telemetry over an **ESP32-S3** Wi-Fi bridge (NETPIE / Freeboard) specified in `ADR-0002` for integration:
 
 ```
                     Qualified Trigger Event
@@ -97,21 +97,21 @@ The system operates using a non-blocking Finite State Machine (utilizing `HAL_Ge
        |                                             ^
        | CMD,OV,AUTO (if OFF)                        | CMD,OV,AUTO (if ON)
        |                                             |
-       +-------- +-----------------------+ ----------+
-                 | STATE_REMOTE_OVERRIDE |  <--- CMD,OV,ON / CMD,OV,OFF (from any state)
-                 +-----------------------+
+       +-------- +-----------------------------------+----+
+                 | STATE_REMOTE_OVERRIDE [Planned - #13]  | <--- CMD,OV,ON / CMD,OV,OFF
+                 +----------------------------------------+
 ```
 
 ### Implemented Local FSM (`Core/Src/main.c`) & Light Lockout
 Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_LIGHT_ON`, `SMART_LIGHT_STATE_OPTICAL_SETTLE`):
 - **Normal Boot (`STATE_IDLE`):** The system initializes in `STATE_IDLE` with `PA4` (`RELAY_CTRL`) and `PA5` (`LD2`) forced LOW. Every `50 ms` (`SENSOR_POLL_INTERVAL_MS`), it polls `PA1` (**Obstacle Presence**) and `PA0` (**Ambient Darkness** via 4-sample averaged ADC1 + 3:1 EMA filter with hysteresis). When both conditions hold for `2` consecutive polls (`100 ms`, `TRIGGER_ON_DEBOUNCE_COUNT`), a **Qualified Trigger Event** energizes the load and enters `STATE_LIGHT_ON`.
-- **Light Lockout (`STATE_LIGHT_ON`):** When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicate bright ambient light. While in `STATE_LIGHT_ON`, the system suspends LDR ADC sampling and **Ambient Darkness** evaluation. The load remains governed strictly by the **Hold Duration** (`15000 ms`, `HOLD_DURATION_MS`) and **Obstacle Presence** refresh (requiring `4` consecutive asserted polls, `200 ms`, `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT`, to reject single-poll IR glitches before refreshing).
-- **Post-Off Optical Settling (`STATE_OPTICAL_SETTLE`):** When Hold Duration expires without confirmed Obstacle Presence, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR EMA filter and Ambient Darkness latch (`AmbientDarkness_ResetFilter()`), and enters `STATE_OPTICAL_SETTLE` for `1000 ms` (`OPTICAL_SETTLE_DURATION_MS`). During this settle window (and the initial `200 ms` `RELAY_SWITCH_BLANKING_MS`), no LDR sampling or Ambient Darkness evaluation is performed. Once `1000 ms` elapses, the FSM returns to `STATE_IDLE` so a still-dark, still-present obstacle can trigger a fresh activation.
+- **Light Lockout (`STATE_LIGHT_ON`):** When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicate bright ambient light. While in `STATE_LIGHT_ON`, the system suspends automatic **Ambient Darkness** evaluation (`AmbientDarkness_IsObserved()` is skipped). The load remains governed strictly by the **Hold Duration** (`15000 ms`, `HOLD_DURATION_MS`) and **Obstacle Presence** refresh (requiring `4` consecutive asserted polls, `200 ms`, `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT`, to reject single-poll IR glitches before refreshing).
+- **Post-Off Optical Settling (`STATE_OPTICAL_SETTLE`):** When Hold Duration expires without confirmed Obstacle Presence, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR EMA filter and Ambient Darkness latch (`AmbientDarkness_ResetFilter()`), and enters `STATE_OPTICAL_SETTLE` for `1000 ms` (`OPTICAL_SETTLE_DURATION_MS`). During the initial `200 ms` `RELAY_SWITCH_BLANKING_MS` after turn-off (and at boot), all automatic sensor polling (`PA0` and `PA1`) is paused; for the full `1000 ms` settle window, automatic Ambient Darkness evaluation and trigger accumulation remain suspended (unless optional `CALIBRATION_TELEMETRY_ENABLED` bench logging is explicitly enabled). Once `1000 ms` elapses, the FSM returns to `STATE_IDLE` so a still-dark, still-present obstacle can trigger a fresh activation.
 
 ### Remote Override & Fail-Safe (`ADR-0002`, Planned — Issue #13)
-As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md) (not yet implemented in `Core/Src/main.c`; scheduled for Issue #13):
-- `CMD,OV,ON` or `CMD,OV,OFF` over `USART1` (`PA9`/`PA10`, `115200 8N1`) transitions from any state into `STATE_REMOTE_OVERRIDE`, forcing the illumination load ON or OFF independently of local sensors and Hold Duration.
-- `CMD,OV,AUTO` (or a bridge heartbeat timeout / Wi-Fi disconnect fallback) exits `STATE_REMOTE_OVERRIDE`: returning via `STATE_OPTICAL_SETTLE` when the load was forced ON (preserving **Light Lockout**), or directly to `STATE_IDLE` when forced OFF.
+As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md) (`USART1` `PA9`/`PA10` is configured in CubeMX, while the command parser and override state are scheduled for Issue #13):
+- `CMD,OV,ON` or `CMD,OV,OFF` over `USART1` (`115200 8N1`) transitions from any state into `STATE_REMOTE_OVERRIDE`, forcing the illumination load ON or OFF independently of local sensors and Hold Duration; STM32 replies with `ACK,<CMD>` and publishes `STAT,...` telemetry every `500 ms` and on state/override changes.
+- `CMD,OV,AUTO` (or a `10 s` bridge heartbeat timeout without `CMD,PING` / valid traffic, or Wi-Fi/NETPIE disconnect) exits `STATE_REMOTE_OVERRIDE`: returning via `STATE_OPTICAL_SETTLE` when the load was forced ON (preserving **Light Lockout**), or directly to `STATE_IDLE` when forced OFF.
 
 ---
 
@@ -131,12 +131,13 @@ Real-module bench measurements were captured over `USART2` (`115200 8N1`) on the
 | **LDR polarity** | `LDR_DARK_WHEN_ADC_ABOVE` | `0U` | Lower ADC = darker (`~343` dark vs `~3175` bright) |
 | **Ambient Darkness threshold** | `LDR_DARK_THRESHOLD` | `1500U` | Mid-gap threshold between dark (`≤ 364`) and bright (`≥ 3116`) |
 | **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Clears Ambient Darkness only when filtered ADC exceeds `1750` |
-| **ADC oversampling & EMA** | `LDR_SAMPLE_COUNT` | `4U` (+ `3:1` EMA) | Averages 4 conversions/poll and smooths transients; reset on turn-off |
+| **ADC oversampling** | `LDR_SAMPLE_COUNT` | `4U` | Averages 4 ADC conversions per poll to suppress single-sample noise |
+| **EMA smoothing** | `AmbientDarkness_IsObserved` | `3:1` (`(3*prev + raw)/4`) | Smooths transient dips/spikes before threshold comparison; reset on turn-off |
 | **Sensor poll interval** | `SENSOR_POLL_INTERVAL_MS` | `50U` (`50 ms`) | Non-blocking `HAL_GetTick()` polling cadence |
-| **Qualified Trigger debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Consecutive `DARK && IR` polls required to energize load |
-| **Obstacle refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Consecutive `IR` polls required to refresh Hold Duration in `STATE_LIGHT_ON` |
+| **Qualified Trigger Event debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Consecutive `DARK && IR` polls required to energize load |
+| **Obstacle Presence refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Consecutive `IR` polls required to refresh Hold Duration in `STATE_LIGHT_ON` |
 | **Hold Duration** | `HOLD_DURATION_MS` | `15000U` (`15 s`) | Retriggerable on-time after latest confirmed Obstacle Presence |
-| **Optical settle duration** | `OPTICAL_SETTLE_DURATION_MS` | `1000U` (`1 s`) | Post-off settle window (`> 5×` margin over `< 100 ms` measured decay) |
+| **Optical settle duration** | `OPTICAL_SETTLE_DURATION_MS` | `1000U` (`1 s`) | Post-off settle window (`> 10×` over `< 100 ms` LDR decay; `5×` over `200 ms` blanking) |
 | **Relay switch blanking** | `RELAY_SWITCH_BLANKING_MS` | `200U` (`200 ms`) | Post-switch polling pause while de-energized to avoid relay transient noise |
 
 ### Calibration Procedure (Summary)
