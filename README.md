@@ -124,21 +124,12 @@ Real-module bench measurements were captured over `USART2` (`115200 8N1`) on the
 - **Lamp Reflection & Optical Settle:** Under `STATE_LIGHT_ON` (`LAMP=1` in dark), initial reflection (`421 -> 405 -> 354`) settles to `345–355` while **Light Lockout** suspends LDR evaluation. After `LAMP` turns OFF, `RAW` recovers to the dark baseline (`344–347`) in `< 100 ms`.
 - **KY-032 (IR, `PA1`):** Occasional single-poll `IR=1` glitches observed in idle are rejected by the consecutive-poll debounce filters.
 
-### Finalized Firmware Parameters (`Core/Src/main.c`)
-
-| Parameter | Firmware Symbol | Final Value | Role |
-| :--- | :--- | :--- | :--- |
-| **LDR polarity** | `LDR_DARK_WHEN_ADC_ABOVE` | `0U` | Lower ADC = darker (`~343` dark vs `~3175` bright) |
-| **Ambient Darkness threshold** | `LDR_DARK_THRESHOLD` | `1500U` | Mid-gap threshold between dark (`≤ 364`) and bright (`≥ 3116`) |
-| **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Clears Ambient Darkness only when filtered ADC exceeds `1750` |
-| **ADC oversampling** | `LDR_SAMPLE_COUNT` | `4U` | Averages 4 ADC conversions per poll to suppress single-sample noise |
-| **EMA smoothing** | `AmbientDarkness_IsObserved` | `3:1` (`(3*prev + raw)/4`) | Smooths transient dips/spikes before threshold comparison; reset on turn-off |
-| **Sensor poll interval** | `SENSOR_POLL_INTERVAL_MS` | `50U` (`50 ms`) | Non-blocking `HAL_GetTick()` polling cadence |
-| **Qualified Trigger Event debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Consecutive `DARK && IR` polls required to energize load |
-| **Obstacle Presence refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Consecutive `IR` polls required to refresh Hold Duration in `STATE_LIGHT_ON` |
-| **Hold Duration** | `HOLD_DURATION_MS` | `15000U` (`15 s`) | Retriggerable on-time after latest confirmed Obstacle Presence |
-| **Optical settle duration** | `OPTICAL_SETTLE_DURATION_MS` | `1000U` (`1 s`) | Post-off settle window (`> 10×` over `< 100 ms` LDR decay; `5×` over `200 ms` blanking) |
-| **Relay switch blanking** | `RELAY_SWITCH_BLANKING_MS` | `200U` (`200 ms`) | Post-switch polling pause while de-energized to avoid relay transient noise |
+### Calibrated Operating Summary
+The full `#define` parameter table, justification, and recorded telemetry are maintained in [docs/calibration-guide.md](docs/calibration-guide.md) (synchronized with [Core/Src/main.c](Core/Src/main.c)):
+- **Ambient Darkness & Hysteresis:** Lower ADC = darker (`LDR_DARK_WHEN_ADC_ABOVE = 0U`); asserts **Ambient Darkness** at filtered ADC `≤ 1500` (`LDR_DARK_THRESHOLD`) and clears above `1750` (`+250` `LDR_HYSTERESIS`).
+- **ADC Filtering & Polling:** `4`-sample ADC averaging (`LDR_SAMPLE_COUNT = 4U`) combined with `3:1` EMA smoothing (`AmbientDarkness_IsObserved()`) on a `50 ms` cadence (`SENSOR_POLL_INTERVAL_MS`).
+- **Debounce Policy:** `2` consecutive `50 ms` polls (`100 ms`) for **Qualified Trigger Event** activation; `4` consecutive `50 ms` polls (`200 ms`) for **Obstacle Presence** Hold Duration refresh.
+- **Hold Duration & Optical Settle:** `15000 ms` (`15 s`) retriggerable **Hold Duration**, `1000 ms` (`1 s`) post-off **optical settle period** (`> 10×` over `< 100 ms` LDR decay; `5×` over `200 ms` `RELAY_SWITCH_BLANKING_MS`).
 
 ### Calibration Procedure (Summary)
 1. Set `#define CALIBRATION_TELEMETRY_ENABLED 1U` in [Core/Src/main.c](Core/Src/main.c), build, and flash the NUCLEO-F411RE.
