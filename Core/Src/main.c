@@ -132,6 +132,7 @@ static char g_bridge_pending_tx[BRIDGE_TX_CAPACITY];
 static volatile bool g_bridge_tx_busy;
 static bool g_bridge_pending;
 static bool g_bridge_status_due;
+static volatile bool g_bridge_rx_overflow;
 #if CALIBRATION_TELEMETRY_ENABLED
 static uint32_t g_last_calibration_log_tick = 0U;
 static SmartLightState g_last_logged_state = SMART_LIGHT_STATE_IDLE;
@@ -283,6 +284,11 @@ static void SmartLightController_SetOverride(SmartLightController *controller,
                                               SmartLightOverride mode,
                                               uint32_t now_ms)
 {
+  if (mode == SMART_LIGHT_OVERRIDE_AUTO &&
+      controller->override == SMART_LIGHT_OVERRIDE_AUTO)
+  {
+    return;
+  }
   bool was_on = controller->load_energized;
   controller->override = mode;
   controller->qualified_trigger_event_debounce_progress = 0U;
@@ -379,6 +385,10 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
       g_bridge_rx_ring[g_bridge_rx_head] = g_bridge_rx_byte;
       g_bridge_rx_head = next;
     }
+    else
+    {
+      g_bridge_rx_overflow = true;
+    }
     (void)HAL_UART_Receive_IT(&huart1, &g_bridge_rx_byte, 1U);
   }
 }
@@ -418,6 +428,13 @@ static void Bridge_ProcessLine(uint32_t now)
 
 static void Bridge_Step(uint32_t now)
 {
+  if (g_bridge_rx_overflow)
+  {
+    g_bridge_rx_tail = g_bridge_rx_head;
+    g_bridge_line_length = 0U;
+    g_bridge_discard_line = true;
+    g_bridge_rx_overflow = false;
+  }
   while (g_bridge_rx_tail != g_bridge_rx_head && !g_bridge_pending)
   {
     char c = (char)g_bridge_rx_ring[g_bridge_rx_tail];
@@ -592,11 +609,16 @@ static void SmartLight_StepAutomaticActivation(void)
     ambient_darkness = AmbientDarkness_IsObserved();
   }
 
+  SmartLightState previous_state = g_smart_light_controller.state;
   bool desired_load_energized = SmartLightController_Step(
       &g_smart_light_controller,
       now,
       ambient_darkness,
       g_obstacle_presence_active);
+  if (g_smart_light_controller.state != previous_state)
+  {
+    g_bridge_status_due = true;
+  }
 
   if (desired_load_energized != g_load_energized)
   {
