@@ -221,6 +221,18 @@ static bool optical_settle_handles_uint32_tick_wraparound(void)
 
 int main(void)
 {
+  SmartLightController override_controller;
+  SmartLightController_Init(&override_controller, &k_default_config);
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_ON, 100U);
+  if (override_controller.state != SMART_LIGHT_STATE_REMOTE_OVERRIDE ||
+      !SmartLightController_Step(&override_controller, 150U, false, false)) return 1;
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_AUTO, 200U);
+  if (override_controller.state != SMART_LIGHT_STATE_OPTICAL_SETTLE ||
+      SmartLightController_ShouldEvaluateAmbientDarkness(&override_controller, 1199U) ||
+      !SmartLightController_ShouldEvaluateAmbientDarkness(&override_controller, 1200U)) return 1;
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_OFF, 1300U);
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_AUTO, 1400U);
+  if (override_controller.state != SMART_LIGHT_STATE_IDLE) return 1;
   if (!qualified_trigger_event_energizes_after_debounce())
   {
     return 1;
