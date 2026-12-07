@@ -293,6 +293,18 @@ BRIDGE_INLINE bool Bridge_MapOverridePayloadToCmd(const char *payload,
   return false;
 }
 
+BRIDGE_INLINE void Bridge_InitLinkState(BridgeLinkState *link)
+{
+  if (link == NULL)
+  {
+    return;
+  }
+
+  /* Assume STM32 may still hold a prior Remote Override across an ESP32 reset
+   * so the first offline fail-safe check emits CMD,OV,AUTO once before PINGs. */
+  link->was_cloud_connected = true;
+}
+
 BRIDGE_INLINE void Bridge_EvaluateFailSafe(BridgeLinkState *link,
                                            bool cloud_connected,
                                            bool *out_send_auto)

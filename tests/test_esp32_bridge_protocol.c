@@ -146,10 +146,17 @@ static bool map_override_payload_to_stm32_command(void)
 
 static bool disconnect_failsafe_triggers_cmd_ov_auto_once_per_drop(void)
 {
-  BridgeLinkState link = {false};
+  BridgeLinkState link;
   bool send_auto = false;
 
-  /* Before the first cloud connection, staying disconnected does not spam AUTO. */
+  /* On ESP32 startup/reset while offline, send CMD,OV,AUTO once to clear any
+   * prior Remote Override on STM32 before periodic CMD,PING heartbeats start. */
+  Bridge_InitLinkState(&link);
+  Bridge_EvaluateFailSafe(&link, false, &send_auto);
+  CHECK(send_auto);
+  CHECK(!link.was_cloud_connected);
+
+  /* Subsequent polls before cloud connection do not spam AUTO. */
   Bridge_EvaluateFailSafe(&link, false, &send_auto);
   CHECK(!send_auto);
 

@@ -7,8 +7,8 @@
 
 // NUCLEO PA9 (USART1 TX) -> ESP32-S3 GPIO16 (Serial1 RX)
 // NUCLEO PA10 (USART1 RX) <- ESP32-S3 GPIO17 (Serial1 TX)
-static constexpr int STM32_RX_PIN = 16;
-static constexpr int STM32_TX_PIN = 17;
+static constexpr int ESP32_RX_PIN = 16;
+static constexpr int ESP32_TX_PIN = 17;
 
 static constexpr uint32_t WIFI_RETRY_INTERVAL_MS = 10000U;
 static constexpr uint32_t MQTT_RETRY_INTERVAL_MS = 5000U;
@@ -187,8 +187,18 @@ static void readSerialLines(Stream &stream, SerialLineBuffer &buf, bool from_usb
 
 void setup() {
   Serial.begin(BRIDGE_UART_BAUD);
-  Serial1.begin(BRIDGE_UART_BAUD, SERIAL_8N1, STM32_RX_PIN, STM32_TX_PIN);
+  Serial1.begin(BRIDGE_UART_BAUD, SERIAL_8N1, ESP32_RX_PIN, ESP32_TX_PIN);
   delay(500);
+
+  // Clear any prior Remote Override on STM32 after an ESP32 restart before
+  // starting periodic CMD,PING heartbeats.
+  Bridge_InitLinkState(&g_link_state);
+  bool send_auto = false;
+  Bridge_EvaluateFailSafe(&g_link_state, false, &send_auto);
+  if (send_auto) {
+    Serial.println("Startup fail-safe> sending CMD,OV,AUTO");
+    sendStm32Command("CMD,OV,AUTO");
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(false);

@@ -154,6 +154,8 @@ sensor-based-smart-light/
 ├── sensor-based-smart-light.ioc        # STM32CubeMX project configuration (NUCLEO-F411RE)
 ├── Core/                               # Application headers, startup assembly, & main.c FSM
 ├── Drivers/                            # ST CMSIS & STM32F4xx HAL drivers
+├── esp32_netpie_bridge/                # ESP32-S3 Wi-Fi & NETPIE 2020 Cloud bridge firmware
+├── esp32_uart_test/                    # ESP32-S3 <-> STM32 bench UART smoke-test sketch
 ├── docs/
 │   ├── agents/                         # Issue-tracker, labels, and domain-doc conventions
 │   ├── adr/
@@ -162,7 +164,7 @@ sensor-based-smart-light/
 │   ├── calibration-guide.md            # Issue #6 real-module measurements & calibration procedure
 │   └── team-work-plan.md               # 3-person phases, ownership, and workflow
 ├── scripts/ci/                         # CI artifact and firmware syntax/cppcheck scripts
-└── tests/                              # Host C11 unit tests for SmartLightController FSM
+└── tests/                              # Host C11 tests (SmartLightController FSM & ESP32 bridge)
 ```
 
 ---
