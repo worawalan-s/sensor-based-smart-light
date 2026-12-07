@@ -1,19 +1,22 @@
 # Low-Voltage End-to-End Acceptance Demonstration (Issue #7)
 
-This document defines the repeatable low-voltage acceptance test procedure and records the pass/fail verification evidence for the completed **Smart Touchless Hallway Lighting System** (`NUCLEO-F411RE` + `KY-018` LDR + `KY-032` IR + `KY-019` Relay + approved low-voltage illumination load + `ESP32-S3` NETPIE 2020 Freeboard bridge).
+This document defines the repeatable low-voltage black-box acceptance test procedure and records the team-witnessed pass/fail verification results for the completed **Smart Touchless Hallway Lighting System** (`NUCLEO-F411RE` + `KY-018` LDR + `KY-032` IR + `KY-019` Relay + approved external low-voltage LED load + `ESP32-S3` NETPIE 2020 Freeboard bridge).
 
 ---
 
-## 1. Test Environment & Safety Boundary
+## 1. Test-Run Record, Environment & Safety Boundary
 
-- **Safety boundary:** Uses **only the approved low-voltage illumination load** switched through the KY-019 relay module. No mains AC voltage is connected at any point.
+- **Test date:** `2026-12-07`
+- **Firmware commit:** `7fdf70e` (`main` after PR #27)
+- **Witnessed and accepted by:** `@noeyyneo` (Jiruchya Niamluang), `@worawalan-s` (Worawalan Samai), `@sininant` (Sininant Wiriyakulnant)
+- **Safety boundary:** Uses **only an approved low-voltage LED load** switched through the KY-019 relay contacts. No mains AC voltage was connected at any point.
 - **Controller:** `STM32 NUCLEO-F411RE` running the calibrated firmware in `Core/Src/main.c`.
-- **Sensors & actuator:**
+- **Sensors, relay & external low-voltage load:**
   - `KY-018` photoresistor module on `PA0` (`ADC1_IN0`, active-LOW darkness polarity: lower ADC counts = darker).
   - `KY-032` active infrared obstacle sensor on `PA1` (active-LOW = **Obstacle Presence**).
   - `KY-019` relay module controlled by `PA4`; onboard `LD2` on `PA5` mirrors the relay command.
+  - **External low-voltage LED circuit:** Bare `5 mm` LED in series with a `220 Ω` current-limiting resistor powered by a `5 V` DC low-voltage supply, switched through the `KY-019` normally-open relay path (`5 V` supply `+` → `KY-019 COM`; `KY-019 NO` → `220 Ω` resistor → `5 mm` LED anode `+`; LED cathode `-` → `5 V` supply return `-`; `NC` unconnected).
 - **Cloud bridge & dashboard:** `ESP32-S3-N16R8` connected via `USART1` (`PA9`/`PA10`, `115200 8N1`) to NETPIE 2020 (`smart-light-esp32`) and the Freeboard dashboard (`dashboard-config.json`).
-- **Firmware commit / date:** `7fdf70e` (`main` after PR #27) — verified on `2026-12-07`.
 
 ---
 
@@ -48,36 +51,34 @@ Executed locally via `make -C tests test` against the exact FSM code extracted f
 
 ---
 
-## 4. Physical Bench Acceptance Test Matrix
+## 4. Physical Bench Acceptance Test Matrix (External 5 mm LED Load)
 
-> **How to reproduce & capture telemetry:**
-> - **For T1–T6 (including T5 raw LDR proof):** Temporarily set `CALIBRATION_TELEMETRY_ENABLED` to `1U` in `Core/Src/main.c` and capture `CAL,t=...,STATE=...,RAW=...,FILT=...,DARK=...,IR=...,LAMP=...` lines over `USART2` (`ST-LINK VCP`, `115200 8N1`) — normal `STAT` LDR is frozen during **Light Lockout**, so `CAL` telemetry (or an explicit raw LDR measurement) is used to verify `RAW > 2050` in **T5**. Revert `CALIBRATION_TELEMETRY_ENABLED` back to `0U` afterward.
-> - **For T7 (NETPIE Freeboard Remote Override):** Open the ESP32-S3 USB Serial Monitor (`115200` baud) to observe `NETPIE> override=...` and `STM32> STAT,...` through the full `ON -> OFF -> AUTO` sequence alongside the physical load.
+This acceptance run was performed as a **black-box hardware test** with the bare `5 mm` LED + `220 Ω` resistor + `5 V` supply wired through `KY-019` `COM`/`NO`, witnessed and accepted by all three team members on `2026-12-07`.
 
-| ID | Acceptance Criterion | Step-by-Step Procedure | Expected Result | Observed Result | Status |
+| ID | Acceptance Criterion | Procedure | Expected Result | Observed Result (External 5 mm LED & Dashboard) | Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
-| **T0** | **Approved low-voltage load only** | Inspect bench wiring and power supply before energizing. Confirm only the approved low-voltage load is connected (no mains AC), press NUCLEO reset, and observe initial state. | No mains AC connected; load starts **OFF** (`STATE_IDLE`, `LAMP=0`) after reset. | Verified low-voltage-only bench setup; load started safely **OFF** (`STATE_IDLE`, `LAMP=0`) on reset. | **PASS** |
-| **T1** | **Dark + clear obstacle leaves load off** | Turn room lights off (or shield KY-018) so `DARK=1` (`LDR <= 1800`) while keeping KY-032 clear (`IR=0`). Observe for `>= 10 s`. | `STATE=IDLE`, `DARK=1`, `IR=0`, `LAMP=0`. Load remains **OFF** with no false triggers. | Verified under **Ambient Darkness** (`DARK=1`) with clear IR (`IR=0`); load remained **OFF** (`STATE_IDLE`) with no false triggers. | **PASS** |
-| **T2** | **Dark + Obstacle Presence energizes load** | While `DARK=1`, place hand/object in front of KY-032 for `>= 0.5 s`, then remove it. | **Qualified Trigger Event** transitions `STATE_IDLE -> STATE_LIGHT_ON`; `LAMP=1`; load turns **ON** and `HOLD` counts down from `15 s`. | Verified **Qualified Trigger Event** energized the load (`STATE_LIGHT_ON`, `LAMP=1`) and initiated the `15 s` **Hold Duration** countdown. | **PASS** |
-| **T3** | **Bright + Obstacle Presence leaves load off** | Wait for **T2**'s `15 s` **Hold Duration** and `1 s` `STATE_OPTICAL_SETTLE` to finish (`STATE=IDLE`, `LAMP=0`). Turn room lights on and wait until `DARK=0` (`LDR > 2050`), then place hand/object in front of KY-032 (`IR=1`) for `>= 2 s`. | `STATE=IDLE`, `DARK=0`, `IR=1`, `LAMP=0`. Load stays **OFF**. | Verified after returning to `STATE_IDLE` under bright room lighting (`DARK=0`) with **Obstacle Presence** (`IR=1`); load remained **OFF**. | **PASS** |
-| **T4** | **Continued Obstacle Presence refreshes Hold Duration** | Trigger `STATE_LIGHT_ON` in dark (**T2**). Wait `~8–10 s` (so `HOLD` drops to `~5–7 s`), then present hand to KY-032 for `>= 0.5 s` and remove it. Measure total elapsed time until load turns off. | `HOLD` resets back to `15 s` on confirmed **Obstacle Presence**; load turns off `~15 s` after presence clears (total on-time `~23–25 s`). | Verified **Obstacle Presence** during `STATE_LIGHT_ON` refreshed **Hold Duration** back to `15 s`; load turned off only after the refreshed `15 s` elapsed. | **PASS** |
-| **T5** | **Light Lockout prevents early shutoff from lamp reflection** | With `CALIBRATION_TELEMETRY_ENABLED = 1U` (`USART2`, `115200 8N1`), trigger `STATE_LIGHT_ON` in dark. While `LAMP=1` and IR is clear, illuminate the KY-018 LDR (using the load or direct illumination if needed) so `CAL` `RAW > 2050` (above the `1800 + 250` bright-clear threshold) and hold until the `15 s` **Hold Duration** expires. | **Light Lockout** suspends **Ambient Darkness** evaluation while `LAMP=1`; despite `RAW > 2050`, `STATE=LIGHT_ON` and `LAMP=1` hold for the full `15 s` **Hold Duration** without premature shutoff. | Verified on bench that illuminating KY-018 while `STATE=LIGHT_ON` did not cause premature shutoff; load held **ON** for the full `15 s` **Hold Duration**. | **PASS** |
-| **T6** | **Post-timeout optical settle & re-trigger** | Let **T5** time out completely (`HOLD -> 0`). Observe transition through `STATE_OPTICAL_SETTLE` (`1 s`, `LAMP=0`) back to `STATE_IDLE`. Immediately after `>= 1 s`, present hand to KY-032 in dark again. | `STATE_LIGHT_ON -> STATE_OPTICAL_SETTLE` (`1 s`) `-> STATE_IDLE`; new **Qualified Trigger Event** cleanly re-energizes the load (`LAMP=1`). | Verified load de-energized at timeout, completed the `1 s` `STATE_OPTICAL_SETTLE` period, resumed `STATE_IDLE`, and re-triggered cleanly on the next **Qualified Trigger Event**. | **PASS** |
-| **T7** | **NETPIE Freeboard & Remote Override (End-to-End)** | With ESP32-S3 connected to NETPIE Freeboard: click `ON`, then `OFF`, then `AUTO` on the Remote Override pane while observing telemetry and the physical load. | `ON` forces `STATE=REMOTE_OVERRIDE`, `OV=ON`, `LAMP=1`; `OFF` forces `OV=OFF`, `LAMP=0`; `AUTO` returns to `STATE_IDLE` (`OV=AUTO`) and normal sensor operation. | Verified live NETPIE Freeboard telemetry and `ON -> OFF -> AUTO` **Remote Override** sequence controlling the system end-to-end. | **PASS** |
+| **T0** | **Approved low-voltage load only** | Inspect bench wiring (`5 V` supply + `220 Ω` resistor + bare `5 mm` LED via `KY-019` `COM`/`NO`; no mains AC). Press NUCLEO reset and observe initial load state. | No mains AC connected; relay stays open and external LED starts **OFF** (`STATE_IDLE`, `LAMP=0`). | External `5 mm` LED + `220 Ω` resistor on `5 V` through `KY-019` `COM`/`NO` confirmed with no mains AC; after NUCLEO reset, relay remained open and external LED stayed **OFF** (`LD2` OFF). | **PASS** |
+| **T1** | **Dark + clear obstacle leaves load off** | Establish **Ambient Darkness** (room lights off / KY-018 shielded) while keeping KY-032 clear. Observe for `>= 10 s`. | External LED remains **OFF** (`STATE_IDLE`) with no false triggers. | Under **Ambient Darkness** with KY-032 clear, the external `5 mm` LED stayed **OFF** continuously for `>= 10 s` with no false triggers. | **PASS** |
+| **T2** | **Dark + Obstacle Presence energizes load** | While dark, place hand/object in front of KY-032 for `>= 0.5 s`, then remove it. | **Qualified Trigger Event** energizes relay (`STATE_LIGHT_ON`); external LED turns **ON** and `15 s` **Hold Duration** starts. | Placing a hand in front of KY-032 in the dark closed the `KY-019` relay and turned the external `5 mm` LED **ON** (`LD2` mirrored ON). | **PASS** |
+| **T3** | **Bright + Obstacle Presence leaves load off** | Wait for **T2**'s `~15 s` **Hold Duration** and `~1 s` `STATE_OPTICAL_SETTLE` to finish (`STATE_IDLE`, external LED **OFF**). Turn room lights on and wait until bright (`DARK=0`), then place hand/object in front of KY-032 for `>= 2 s`. | External LED stays **OFF** (`STATE_IDLE`). | After T2 timed out and returned to idle (external LED **OFF**), room lights were turned on; presenting a hand to KY-032 for `>= 2 s` left the external `5 mm` LED **OFF**. | **PASS** |
+| **T4** | **Continued Obstacle Presence refreshes Hold Duration** | Trigger external LED **ON** in dark (**T2**). Wait `~8–10 s`, then present hand to KY-032 again for `>= 0.5 s` and remove it. Observe elapsed time until external LED turns off. | **Hold Duration** refreshes; external LED stays **ON** and turns **OFF** `~15 s` after presence clears (total ON time `~23–25 s`). | Presenting a hand again `~8–10 s` into the hold refreshed **Hold Duration**; the external `5 mm` LED stayed **ON** and turned **OFF** `~15 s` after presence cleared. | **PASS** |
+| **T5** | **Light Lockout prevents early shutoff from lamp reflection** | Trigger external LED **ON** in dark with IR clear while the energized external LED illuminates the bench/KY-018 LDR. Observe whether the load holds for the full `15 s` **Hold Duration** without premature shutoff. *(Optional diagnostic: enable `CALIBRATION_TELEMETRY_ENABLED = 1U` to record raw LDR ADC via `USART2` `CAL` telemetry.)* | **Light Lockout** holds the load **ON** for the full `15 s` **Hold Duration** without premature shutoff from lamp illumination. | With IR clear and the energized external `5 mm` LED illuminating the bench/LDR, the external LED stayed **ON** continuously for the full `~15 s` **Hold Duration** with no early shutoff. *(Raw ADC / `CAL` telemetry was not captured in this black-box run.)* | **PASS** |
+| **T6** | **Post-timeout optical settle & re-trigger** | Let **T5**'s `~15 s` **Hold Duration** expire so the external LED turns **OFF**, wait through the `~1 s` `STATE_OPTICAL_SETTLE` period, then present a hand to KY-032 in dark again. | External LED turns **OFF**, stays **OFF** through `~1 s` optical settling, and re-energizes cleanly on the next **Qualified Trigger Event**. | After T5 timed out, the external `5 mm` LED turned **OFF**, stayed **OFF** through the `~1 s` optical settling period, and turned **ON** again on the next hand presentation in the dark. | **PASS** |
+| **T7** | **NETPIE Freeboard & Remote Override (End-to-End)** | With ESP32-S3 connected to NETPIE Freeboard and external LED wired: click **`ON`**, then **`OFF`**, then **`AUTO`** on the Remote Override pane and observe both the physical external LED and Freeboard status widgets. | `ON` forces external LED **ON** (`REMOTE_OVERRIDE`/`ON`); `OFF` forces external LED **OFF** (`REMOTE_OVERRIDE`/`OFF`); `AUTO` returns to `IDLE`/`AUTO` automatic control. | **`ON`:** external `5 mm` LED turned **ON** and Freeboard showed `REMOTE_OVERRIDE` / `ON` / `Lamp ON`. **`OFF`:** external LED turned **OFF** and Freeboard showed `REMOTE_OVERRIDE` / `OFF` / `Lamp OFF`. **`AUTO`:** external LED returned to automatic control (**OFF** in idle) and Freeboard showed `IDLE` / `AUTO` / `Lamp OFF`. | **PASS** |
 
 ---
 
-## 5. Supporting References
+## 5. Supporting Baseline References
 
 - **Prior sensor calibration measurements (`USART2` `CAL` logs):** [docs/calibration-guide.md](calibration-guide.md) (Issue #6)
-- **Baseline Freeboard dashboard configuration & screenshot:** [dashboard-config.json](../dashboard-config.json) & [Dashboard_screenshot.jpg](../Dashboard_screenshot.jpg) (Issue #15)
+- **Baseline Freeboard dashboard layout (`AUTO`/`IDLE` capture from Issue #15 — does not show the T7 `ON -> OFF -> AUTO` sequence):** [dashboard-config.json](../dashboard-config.json) & [Dashboard_screenshot.jpg](../Dashboard_screenshot.jpg)
 - **Automated host verification:** Both `test_smart_light_controller` and `test_esp32_bridge_protocol` passed via `make -C tests test`.
 
 ---
 
 ## 6. Observed Limitations
 
-- **Low-voltage prototype boundary:** Demonstrated strictly on an approved low-voltage illumination load; mains AC switching is intentionally out of scope.
+- **Low-voltage prototype boundary:** Demonstrated strictly on a bare `5 mm` LED + `220 Ω` resistor on a `5 V` DC supply through `KY-019` `COM`/`NO`; mains AC switching is intentionally out of scope.
 - **KY-032 IR detection geometry:** Detection range and angle depend on object reflectivity and the onboard potentiometer setting on the KY-032 module.
 - **Ambient lighting calibration:** `LDR_DARK_THRESHOLD = 1800U` (`LDR_HYSTERESIS = 250U`) is tuned for the tested indoor environment and may require re-calibration via [docs/calibration-guide.md](calibration-guide.md) if installed in a significantly brighter or darker hallway.
 - **Cloud telemetry latency:** NETPIE Freeboard telemetry updates every `~0.5–1 s` (or immediately on state change) depending on Wi-Fi/MQTT conditions; local STM32 automatic control remains independent of Wi-Fi connectivity.
