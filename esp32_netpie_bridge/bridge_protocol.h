@@ -35,6 +35,20 @@ typedef struct
   bool was_cloud_connected;
 } BridgeLinkState;
 
+typedef struct
+{
+  bool has_published;
+  BridgeTelemetry last_published;
+  uint32_t last_publish_ms;
+} BridgePublishState;
+
+BRIDGE_INLINE bool Bridge_IsElapsed(uint32_t now_ms,
+                                    uint32_t last_ms,
+                                    uint32_t interval_ms)
+{
+  return (now_ms - last_ms) >= interval_ms;
+}
+
 BRIDGE_INLINE bool Bridge_StringEqualsAny(const char *value,
                                           const char *const *allowed,
                                           size_t count)
@@ -129,6 +143,19 @@ BRIDGE_INLINE bool Bridge_ParseUnsignedRange(const char *str,
   return true;
 }
 
+BRIDGE_INLINE bool Bridge_ParseUnsignedField(const char **cursor,
+                                             const char *prefix,
+                                             uint32_t max_val,
+                                             uint32_t *out_val)
+{
+  char num_buf[16];
+  if (!Bridge_ParseTokenValue(cursor, prefix, num_buf, sizeof(num_buf), true))
+  {
+    return false;
+  }
+  return Bridge_ParseUnsignedRange(num_buf, max_val, out_val);
+}
+
 BRIDGE_INLINE bool Bridge_ParseStatLine(const char *line, BridgeTelemetry *out)
 {
   static const char *const k_valid_states[] = {
@@ -150,8 +177,11 @@ BRIDGE_INLINE bool Bridge_ParseStatLine(const char *line, BridgeTelemetry *out)
   BridgeTelemetry parsed;
   memset(&parsed, 0, sizeof(parsed));
 
-  char num_buf[16];
-  uint32_t num_val = 0U;
+  uint32_t ldr_val = 0U;
+  uint32_t dark_val = 0U;
+  uint32_t ir_val = 0U;
+  uint32_t hold_val = 0U;
+  uint32_t lamp_val = 0U;
 
   if (!Bridge_ParseTokenValue(&cursor, "STATE=", parsed.state,
                               sizeof(parsed.state), true) ||
@@ -160,40 +190,20 @@ BRIDGE_INLINE bool Bridge_ParseStatLine(const char *line, BridgeTelemetry *out)
     return false;
   }
 
-  if (!Bridge_ParseTokenValue(&cursor, "LDR=", num_buf, sizeof(num_buf), true) ||
-      !Bridge_ParseUnsignedRange(num_buf, 4095U, &num_val))
+  if (!Bridge_ParseUnsignedField(&cursor, "LDR=", 4095U, &ldr_val) ||
+      !Bridge_ParseUnsignedField(&cursor, "DARK=", 1U, &dark_val) ||
+      !Bridge_ParseUnsignedField(&cursor, "IR=", 1U, &ir_val) ||
+      !Bridge_ParseUnsignedField(&cursor, "HOLD=", 86400U, &hold_val) ||
+      !Bridge_ParseUnsignedField(&cursor, "LAMP=", 1U, &lamp_val))
   {
     return false;
   }
-  parsed.ldr = (uint16_t)num_val;
 
-  if (!Bridge_ParseTokenValue(&cursor, "DARK=", num_buf, sizeof(num_buf), true) ||
-      !Bridge_ParseUnsignedRange(num_buf, 1U, &num_val))
-  {
-    return false;
-  }
-  parsed.dark = (uint8_t)num_val;
-
-  if (!Bridge_ParseTokenValue(&cursor, "IR=", num_buf, sizeof(num_buf), true) ||
-      !Bridge_ParseUnsignedRange(num_buf, 1U, &num_val))
-  {
-    return false;
-  }
-  parsed.ir = (uint8_t)num_val;
-
-  if (!Bridge_ParseTokenValue(&cursor, "HOLD=", num_buf, sizeof(num_buf), true) ||
-      !Bridge_ParseUnsignedRange(num_buf, 86400U, &num_val))
-  {
-    return false;
-  }
-  parsed.hold = num_val;
-
-  if (!Bridge_ParseTokenValue(&cursor, "LAMP=", num_buf, sizeof(num_buf), true) ||
-      !Bridge_ParseUnsignedRange(num_buf, 1U, &num_val))
-  {
-    return false;
-  }
-  parsed.lamp = (uint8_t)num_val;
+  parsed.ldr = (uint16_t)ldr_val;
+  parsed.dark = (uint8_t)dark_val;
+  parsed.ir = (uint8_t)ir_val;
+  parsed.hold = hold_val;
+  parsed.lamp = (uint8_t)lamp_val;
 
   if (!Bridge_ParseTokenValue(&cursor, "OV=", parsed.ov, sizeof(parsed.ov),
                               false) ||
@@ -296,41 +306,44 @@ BRIDGE_INLINE void Bridge_EvaluateFailSafe(BridgeLinkState *link,
   link->was_cloud_connected = cloud_connected;
 }
 
-BRIDGE_INLINE bool Bridge_ShouldSendPing(uint32_t now_ms,
-                                         uint32_t last_ping_ms,
-                                         uint32_t interval_ms)
+BRIDGE_INLINE bool Bridge_ShouldPublishTelemetry(const BridgePublishState *pub,
+                                                 const BridgeTelemetry *current,
+                                                 uint32_t now_ms,
+                                                 uint32_t interval_ms)
 {
-  return (now_ms - last_ping_ms) >= interval_ms;
-}
-
-BRIDGE_INLINE bool Bridge_ShouldPublishTelemetry(
-    bool has_published,
-    const BridgeTelemetry *last_published,
-    const BridgeTelemetry *current,
-    uint32_t now_ms,
-    uint32_t last_publish_ms,
-    uint32_t interval_ms)
-{
-  if (current == NULL)
+  if ((pub == NULL) || (current == NULL))
   {
     return false;
   }
 
-  if (!has_published || (last_published == NULL))
+  if (!pub->has_published)
   {
     return true;
   }
 
-  if ((strcmp(last_published->state, current->state) != 0) ||
-      (strcmp(last_published->ov, current->ov) != 0) ||
-      (last_published->lamp != current->lamp) ||
-      (last_published->dark != current->dark) ||
-      (last_published->ir != current->ir))
+  if ((strcmp(pub->last_published.state, current->state) != 0) ||
+      (strcmp(pub->last_published.ov, current->ov) != 0) ||
+      (pub->last_published.lamp != current->lamp) ||
+      (pub->last_published.dark != current->dark) ||
+      (pub->last_published.ir != current->ir))
   {
     return true;
   }
 
-  return (now_ms - last_publish_ms) >= interval_ms;
+  return Bridge_IsElapsed(now_ms, pub->last_publish_ms, interval_ms);
+}
+
+BRIDGE_INLINE void Bridge_MarkTelemetryPublished(BridgePublishState *pub,
+                                                 const BridgeTelemetry *current,
+                                                 uint32_t now_ms)
+{
+  if ((pub == NULL) || (current == NULL))
+  {
+    return;
+  }
+  pub->last_published = *current;
+  pub->has_published = true;
+  pub->last_publish_ms = now_ms;
 }
 
 #endif /* ESP32_NETPIE_BRIDGE_PROTOCOL_H */

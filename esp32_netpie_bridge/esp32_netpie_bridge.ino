@@ -12,24 +12,32 @@ static constexpr int STM32_TX_PIN = 17;
 
 static constexpr uint32_t WIFI_RETRY_INTERVAL_MS = 10000U;
 static constexpr uint32_t MQTT_RETRY_INTERVAL_MS = 5000U;
+static constexpr uint16_t MQTT_SOCKET_TIMEOUT_SEC = 2U;
 
 static constexpr const char *NETPIE_SHADOW_UPDATE_TOPIC = "@shadow/data/update";
 static constexpr const char *NETPIE_OVERRIDE_TOPIC = "@msg/override";
 
+typedef struct {
+  char *data;
+  size_t capacity;
+  size_t length;
+  bool discarding;
+} SerialLineBuffer;
+
 static WiFiClient g_wifi_client;
 static PubSubClient g_mqtt_client(g_wifi_client);
 
-static char g_usb_line[32];
-static size_t g_usb_line_len = 0;
-static char g_stm32_line[160];
-static size_t g_stm32_line_len = 0;
+static char g_usb_storage[32];
+static char g_stm32_storage[160];
+static SerialLineBuffer g_usb_buf = {g_usb_storage, sizeof(g_usb_storage), 0U,
+                                     false};
+static SerialLineBuffer g_stm32_buf = {g_stm32_storage, sizeof(g_stm32_storage),
+                                       0U, false};
 
 static BridgeLinkState g_link_state = {false};
-static BridgeTelemetry g_last_published = {};
-static bool g_has_published = false;
+static BridgePublishState g_publish_state = {};
 
 static uint32_t g_last_ping_ms = 0;
-static uint32_t g_last_publish_ms = 0;
 static uint32_t g_last_wifi_attempt_ms = 0;
 static uint32_t g_last_mqtt_attempt_ms = 0;
 
@@ -46,11 +54,15 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
   }
 
   char buf[32];
-  size_t copy_len = (length < sizeof(buf) - 1U) ? length : (sizeof(buf) - 1U);
-  if (copy_len > 0U) {
-    memcpy(buf, payload, copy_len);
+  if (length >= sizeof(buf)) {
+    Serial.println("NETPIE> ignored overlong override payload");
+    return;
   }
-  buf[copy_len] = '\0';
+
+  if (length > 0U) {
+    memcpy(buf, payload, length);
+  }
+  buf[length] = '\0';
 
   const char *cmd = nullptr;
   if (Bridge_MapOverridePayloadToCmd(buf, &cmd)) {
@@ -65,7 +77,8 @@ static void onMqttMessage(char *topic, byte *payload, unsigned int length) {
 
 static void maintainCloudConnections(uint32_t now_ms) {
   if (WiFi.status() != WL_CONNECTED) {
-    if ((now_ms - g_last_wifi_attempt_ms) >= WIFI_RETRY_INTERVAL_MS) {
+    if (Bridge_IsElapsed(now_ms, g_last_wifi_attempt_ms,
+                         WIFI_RETRY_INTERVAL_MS)) {
       g_last_wifi_attempt_ms = now_ms;
       Serial.println("WiFi> connecting...");
       WiFi.disconnect(false, false);
@@ -75,14 +88,15 @@ static void maintainCloudConnections(uint32_t now_ms) {
   }
 
   if (!g_mqtt_client.connected()) {
-    if ((now_ms - g_last_mqtt_attempt_ms) >= MQTT_RETRY_INTERVAL_MS) {
+    if (Bridge_IsElapsed(now_ms, g_last_mqtt_attempt_ms,
+                         MQTT_RETRY_INTERVAL_MS)) {
       g_last_mqtt_attempt_ms = now_ms;
       Serial.println("NETPIE> connecting MQTT...");
       if (g_mqtt_client.connect(NETPIE_CLIENT_ID, NETPIE_TOKEN,
                                 NETPIE_SECRET)) {
         Serial.println("NETPIE> connected");
         g_mqtt_client.subscribe(NETPIE_OVERRIDE_TOPIC);
-        g_has_published = false;
+        g_publish_state.has_published = false;
       } else {
         Serial.print("NETPIE> MQTT connect failed rc=");
         Serial.println(g_mqtt_client.state());
@@ -109,12 +123,8 @@ static void handleStm32Line(const char *line, uint32_t now_ms,
     return;
   }
 
-  if (!cloud_connected) {
-    return;
-  }
-
-  if (!Bridge_ShouldPublishTelemetry(g_has_published, &g_last_published,
-                                     &telemetry, now_ms, g_last_publish_ms,
+  if (!cloud_connected ||
+      !Bridge_ShouldPublishTelemetry(&g_publish_state, &telemetry, now_ms,
                                      BRIDGE_PUBLISH_INTERVAL_MS)) {
     return;
   }
@@ -125,9 +135,7 @@ static void handleStm32Line(const char *line, uint32_t now_ms,
   }
 
   if (g_mqtt_client.publish(NETPIE_SHADOW_UPDATE_TOPIC, json)) {
-    g_last_published = telemetry;
-    g_has_published = true;
-    g_last_publish_ms = now_ms;
+    Bridge_MarkTelemetryPublished(&g_publish_state, &telemetry, now_ms);
   } else {
     Serial.println("NETPIE> shadow publish failed");
   }
@@ -144,28 +152,35 @@ static void handleUsbDebugLine(const char *line) {
   }
 }
 
-static void readSerialLines(Stream &stream, char *buffer, size_t capacity,
-                            size_t &length, bool from_usb, uint32_t now_ms,
-                            bool cloud_connected) {
+static void readSerialLines(Stream &stream, SerialLineBuffer &buf, bool from_usb,
+                            uint32_t now_ms, bool cloud_connected) {
   while (stream.available() > 0) {
     char c = static_cast<char>(stream.read());
     if (c == '\r') {
       continue;
     }
     if (c == '\n') {
-      buffer[length] = '\0';
-      if (length > 0U) {
+      if (buf.discarding) {
+        buf.discarding = false;
+        buf.length = 0U;
+        continue;
+      }
+      buf.data[buf.length] = '\0';
+      if (buf.length > 0U) {
         if (from_usb) {
-          handleUsbDebugLine(buffer);
+          handleUsbDebugLine(buf.data);
         } else {
-          handleStm32Line(buffer, now_ms, cloud_connected);
+          handleStm32Line(buf.data, now_ms, cloud_connected);
         }
       }
-      length = 0U;
-    } else if (length + 1U < capacity) {
-      buffer[length++] = c;
+      buf.length = 0U;
+    } else if (buf.discarding) {
+      continue;
+    } else if (buf.length + 1U < buf.capacity) {
+      buf.data[buf.length++] = c;
     } else {
-      length = 0U;  // Discard an overlong line.
+      buf.length = 0U;
+      buf.discarding = true;
     }
   }
 }
@@ -179,6 +194,7 @@ void setup() {
   WiFi.setAutoReconnect(false);
   g_mqtt_client.setServer(NETPIE_HOST, NETPIE_PORT);
   g_mqtt_client.setBufferSize(256);
+  g_mqtt_client.setSocketTimeout(MQTT_SOCKET_TIMEOUT_SEC);
   g_mqtt_client.setCallback(onMqttMessage);
 
   uint32_t now = millis();
@@ -193,8 +209,8 @@ void setup() {
 void loop() {
   uint32_t now = millis();
 
-  maintainCloudConnections(now);
-
+  // Evaluate disconnect fail-safe and keepalive heartbeat before any reconnect
+  // attempt so STM32 receives CMD,OV,AUTO and CMD,PING without delay.
   bool cloud_connected =
       (WiFi.status() == WL_CONNECTED) && g_mqtt_client.connected();
   bool send_auto = false;
@@ -204,13 +220,13 @@ void loop() {
     sendStm32Command("CMD,OV,AUTO");
   }
 
-  if (Bridge_ShouldSendPing(now, g_last_ping_ms, BRIDGE_PING_INTERVAL_MS)) {
+  if (Bridge_IsElapsed(now, g_last_ping_ms, BRIDGE_PING_INTERVAL_MS)) {
     g_last_ping_ms = now;
     sendStm32Command("CMD,PING");
   }
 
-  readSerialLines(Serial, g_usb_line, sizeof(g_usb_line), g_usb_line_len, true,
-                  now, cloud_connected);
-  readSerialLines(Serial1, g_stm32_line, sizeof(g_stm32_line),
-                  g_stm32_line_len, false, now, cloud_connected);
+  readSerialLines(Serial, g_usb_buf, true, now, cloud_connected);
+  readSerialLines(Serial1, g_stm32_buf, false, now, cloud_connected);
+
+  maintainCloudConnections(now);
 }

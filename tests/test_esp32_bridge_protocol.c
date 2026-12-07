@@ -178,10 +178,10 @@ static bool disconnect_failsafe_triggers_cmd_ov_auto_once_per_drop(void)
 
 static bool ping_and_telemetry_publish_cadence_and_wraparound(void)
 {
-  CHECK(!Bridge_ShouldSendPing(1999U, 0U, BRIDGE_PING_INTERVAL_MS));
-  CHECK(Bridge_ShouldSendPing(2000U, 0U, BRIDGE_PING_INTERVAL_MS));
-  CHECK(Bridge_ShouldSendPing(499U, UINT32_MAX - 1500U, BRIDGE_PING_INTERVAL_MS));
-  CHECK(!Bridge_ShouldSendPing(498U, UINT32_MAX - 1500U, BRIDGE_PING_INTERVAL_MS));
+  CHECK(!Bridge_IsElapsed(1999U, 0U, BRIDGE_PING_INTERVAL_MS));
+  CHECK(Bridge_IsElapsed(2000U, 0U, BRIDGE_PING_INTERVAL_MS));
+  CHECK(Bridge_IsElapsed(499U, UINT32_MAX - 1500U, BRIDGE_PING_INTERVAL_MS));
+  CHECK(!Bridge_IsElapsed(498U, UINT32_MAX - 1500U, BRIDGE_PING_INTERVAL_MS));
 
   BridgeTelemetry a;
   BridgeTelemetry b;
@@ -190,23 +190,27 @@ static bool ping_and_telemetry_publish_cadence_and_wraparound(void)
   CHECK(Bridge_ParseStatLine(
       "STAT,STATE=IDLE,LDR=355,DARK=1,IR=0,HOLD=0,LAMP=0,OV=AUTO", &b));
 
+  BridgePublishState pub = {false, {0}, 0U};
+
   /* First telemetry sample publishes immediately. */
-  CHECK(Bridge_ShouldPublishTelemetry(false, &a, &a, 0U, 0U,
-                                      BRIDGE_PUBLISH_INTERVAL_MS));
+  CHECK(Bridge_ShouldPublishTelemetry(&pub, &a, 0U, BRIDGE_PUBLISH_INTERVAL_MS));
+  Bridge_MarkTelemetryPublished(&pub, &a, 0U);
+
   /* LDR-only change within 1000 ms is throttled. */
-  CHECK(!Bridge_ShouldPublishTelemetry(true, &a, &b, 500U, 0U,
+  CHECK(!Bridge_ShouldPublishTelemetry(&pub, &b, 500U,
                                        BRIDGE_PUBLISH_INTERVAL_MS));
   /* After 1000 ms, periodic publish triggers (including wraparound). */
-  CHECK(Bridge_ShouldPublishTelemetry(true, &a, &b, 1000U, 0U,
+  CHECK(Bridge_ShouldPublishTelemetry(&pub, &b, 1000U,
                                       BRIDGE_PUBLISH_INTERVAL_MS));
-  CHECK(Bridge_ShouldPublishTelemetry(true, &a, &b, 499U, UINT32_MAX - 500U,
+  pub.last_publish_ms = UINT32_MAX - 500U;
+  CHECK(Bridge_ShouldPublishTelemetry(&pub, &b, 499U,
                                       BRIDGE_PUBLISH_INTERVAL_MS));
 
   /* State/lamp/override/dark/ir transitions publish immediately even < 1000 ms. */
+  pub.last_publish_ms = 0U;
   CHECK(Bridge_ParseStatLine(
       "STAT,STATE=LIGHT_ON,LDR=355,DARK=1,IR=1,HOLD=15,LAMP=1,OV=AUTO", &b));
-  CHECK(Bridge_ShouldPublishTelemetry(true, &a, &b, 50U, 0U,
-                                      BRIDGE_PUBLISH_INTERVAL_MS));
+  CHECK(Bridge_ShouldPublishTelemetry(&pub, &b, 50U, BRIDGE_PUBLISH_INTERVAL_MS));
 
   return true;
 }
