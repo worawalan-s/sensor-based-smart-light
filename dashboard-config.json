@@ -1,0 +1,200 @@
+{
+	"version": 1,
+	"allow_edit": true,
+	"plugins": [],
+	"panes": [
+		{
+			"id": "cjuvay",
+			"title": "System & Lamp Status",
+			"width": 1,
+			"row": {
+				"5": 1
+			},
+			"col": {
+				"5": 3
+			},
+			"col_width": 1,
+			"widgets": [
+				{
+					"id": "v1bj5a",
+					"type": "text_widget",
+					"settings": {
+						"title": "FSM state",
+						"size": "regular",
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"state\"]",
+						"sparkline": false,
+						"animate": true,
+						"id": "v1bj5a"
+					}
+				},
+				{
+					"id": "lmc87e",
+					"type": "indicator",
+					"settings": {
+						"title": "Lamp Status",
+						"oncolor": "#ffda8f",
+						"var_oncolor": null,
+						"offcolor": "#222222",
+						"var_offcolor": null,
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"lamp\"]",
+						"blinking": null,
+						"blinkfrequency": "1",
+						"on_text": "ON",
+						"off_text": "OFF",
+						"id": "lmc87e"
+					}
+				},
+				{
+					"id": "5rr6ae",
+					"type": "text_widget",
+					"settings": {
+						"title": "Override Mode",
+						"size": "small",
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"ov\"]",
+						"sparkline": false,
+						"animate": true,
+						"id": "5rr6ae"
+					}
+				},
+				{
+					"id": "79ch6l",
+					"type": "gauge",
+					"settings": {
+						"title": "Hold Duration",
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"hold\"]",
+						"units": "sec",
+						"min_value": 0,
+						"max_value": 15,
+						"decimal": 2,
+						"human_friendly": true,
+						"rangeonpercent": false,
+						"id": "79ch6l"
+					}
+				}
+			]
+		},
+		{
+			"id": "avfpzp",
+			"title": "Sensors",
+			"width": 1,
+			"row": {
+				"5": 1
+			},
+			"col": {
+				"5": 2
+			},
+			"col_width": 1,
+			"widgets": [
+				{
+					"id": "ziidj2",
+					"type": "gauge",
+					"settings": {
+						"title": "LDR Illuminance",
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"ldr\"]",
+						"min_value": 0,
+						"max_value": 4095,
+						"decimal": 2,
+						"human_friendly": true,
+						"rangeonpercent": false,
+						"id": "ziidj2"
+					}
+				},
+				{
+					"id": "27tats",
+					"type": "indicator",
+					"settings": {
+						"title": "Ambient Darkness",
+						"oncolor": "#FFC773",
+						"var_oncolor": null,
+						"offcolor": "#222222",
+						"var_offcolor": null,
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"dark\"]",
+						"blinking": null,
+						"blinkfrequency": "1",
+						"on_text": "DARK",
+						"off_text": "BRIGHT",
+						"id": "27tats"
+					}
+				},
+				{
+					"id": "agpser",
+					"type": "indicator",
+					"settings": {
+						"title": "IR Obstacle Presence",
+						"oncolor": "#FFC773",
+						"var_oncolor": null,
+						"offcolor": "#222222",
+						"var_offcolor": null,
+						"value": "#[\"smart-light-esp32\"][\"shadow\"][\"ir\"]",
+						"blinking": null,
+						"blinkfrequency": "1",
+						"on_text": "DETECTED",
+						"off_text": "CLEAR",
+						"id": "agpser"
+					}
+				}
+			]
+		},
+		{
+			"id": "a483g7",
+			"title": "Remote Override",
+			"width": 1,
+			"row": {
+				"5": 1
+			},
+			"col": {
+				"5": 1
+			},
+			"col_width": 1,
+			"widgets": [
+				{
+					"id": "pytdch",
+					"type": "Button",
+					"settings": {
+						"caption": "AUTO",
+						"label": "",
+						"color": "#29bfff",
+						"onClick": [
+							{
+								"action": "#[\"smart-light-esp32\"].publishMsg(\"override\",\"AUTO\")"
+							}
+						],
+						"id": "pytdch"
+					}
+				},
+				{
+					"id": "q78qua",
+					"type": "Button",
+					"settings": {
+						"caption": "ON",
+						"label": "",
+						"color": "#00bfa5",
+						"onClick": [
+							{
+								"action": "#[\"smart-light-esp32\"].publishMsg(\"override\",\"ON\")"
+							}
+						],
+						"id": "q78qua"
+					}
+				},
+				{
+					"id": "r3ulnl",
+					"type": "Button",
+					"settings": {
+						"caption": "OFF",
+						"label": "",
+						"color": "#f50057",
+						"onClick": [
+							{
+								"action": "#[\"smart-light-esp32\"].publishMsg(\"override\",\"OFF\")"
+							}
+						],
+						"id": "r3ulnl"
+					}
+				}
+			]
+		}
+	],
+	"datasources": [],
+	"columns": 16
+}
