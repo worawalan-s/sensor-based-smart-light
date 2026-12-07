@@ -39,3 +39,6 @@ Desktop.ini
 .idea/
 *.swp
 *~
+
+# Local Wi-Fi / NETPIE credentials
+esp32_netpie_bridge/secrets.h

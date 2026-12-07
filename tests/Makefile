@@ -2,6 +2,7 @@ CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -pedantic
 
 TEST_BINARY := build/test_smart_light_controller
+BRIDGE_TEST_BINARY := build/test_esp32_bridge_protocol
 CONTROLLER_INCLUDE := build/smart_light_controller_under_test.inc
 
 .PHONY: all test clean
@@ -19,8 +20,13 @@ $(CONTROLLER_INCLUDE): ../Core/Src/main.c
 $(TEST_BINARY): test_smart_light_controller.c $(CONTROLLER_INCLUDE)
 	$(CC) $(CFLAGS) -Ibuild $< -o $@
 
-test: $(TEST_BINARY)
+$(BRIDGE_TEST_BINARY): test_esp32_bridge_protocol.c ../esp32_netpie_bridge/bridge_protocol.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -I../esp32_netpie_bridge $< -o $@
+
+test: $(TEST_BINARY) $(BRIDGE_TEST_BINARY)
 	./$(TEST_BINARY)
+	./$(BRIDGE_TEST_BINARY)
 
 clean:
 	$(RM) -r build
