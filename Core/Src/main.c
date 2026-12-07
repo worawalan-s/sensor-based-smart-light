@@ -24,6 +24,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -33,8 +34,12 @@ typedef enum
 {
   SMART_LIGHT_STATE_IDLE = 0U,
   SMART_LIGHT_STATE_LIGHT_ON = 1U,
-  SMART_LIGHT_STATE_OPTICAL_SETTLE = 2U
+  SMART_LIGHT_STATE_OPTICAL_SETTLE = 2U,
+  SMART_LIGHT_STATE_REMOTE_OVERRIDE = 3U
 } SmartLightState;
+
+typedef enum { SMART_LIGHT_OVERRIDE_AUTO, SMART_LIGHT_OVERRIDE_ON,
+               SMART_LIGHT_OVERRIDE_OFF } SmartLightOverride;
 
 typedef struct
 {
@@ -47,6 +52,7 @@ typedef struct
 typedef struct
 {
   SmartLightState state;
+  SmartLightOverride override;
   uint32_t hold_duration_ms;
   uint32_t optical_settle_duration_ms;
   uint32_t last_obstacle_presence_tick_ms;
@@ -76,6 +82,10 @@ typedef struct
 #define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT 4U
 #define HOLD_DURATION_MS                 15000U
 #define OPTICAL_SETTLE_DURATION_MS       1000U
+#define BRIDGE_HEARTBEAT_TIMEOUT_MS      10000U
+#define BRIDGE_TELEMETRY_INTERVAL_MS       500U
+#define BRIDGE_LINE_CAPACITY                32U
+#define BRIDGE_TX_CAPACITY                 128U
 #define RELAY_SWITCH_BLANKING_MS         200U
 
 /* Issue #6 calibration telemetry over USART2 (ST-LINK VCP, 115200 8N1).
@@ -107,6 +117,22 @@ static bool g_ldr_filter_initialized = false;
 static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
 static SmartLightController g_smart_light_controller;
+static uint8_t g_bridge_rx_byte;
+static volatile uint8_t g_bridge_rx_head;
+static volatile uint8_t g_bridge_rx_tail;
+static uint8_t g_bridge_rx_ring[64];
+static char g_bridge_line[BRIDGE_LINE_CAPACITY];
+static uint8_t g_bridge_line_length;
+static bool g_bridge_discard_line;
+static uint32_t g_bridge_last_valid_tick;
+static bool g_bridge_seen_traffic;
+static uint32_t g_bridge_last_telemetry_tick;
+static char g_bridge_tx[BRIDGE_TX_CAPACITY];
+static char g_bridge_pending_tx[BRIDGE_TX_CAPACITY];
+static volatile bool g_bridge_tx_busy;
+static bool g_bridge_pending;
+static bool g_bridge_status_due;
+static volatile bool g_bridge_rx_overflow;
 #if CALIBRATION_TELEMETRY_ENABLED
 static uint32_t g_last_calibration_log_tick = 0U;
 static SmartLightState g_last_logged_state = SMART_LIGHT_STATE_IDLE;
@@ -120,6 +146,7 @@ static void MX_USART2_UART_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_ADC1_Init(void);
 /* USER CODE BEGIN PFP */
+static void AmbientDarkness_ResetFilter(void);
 
 /* USER CODE END PFP */
 
@@ -130,6 +157,7 @@ static void SmartLightController_Init(SmartLightController *controller,
                                       const SmartLightConfig *config)
 {
   controller->state = SMART_LIGHT_STATE_IDLE;
+  controller->override = SMART_LIGHT_OVERRIDE_AUTO;
   controller->hold_duration_ms = config->hold_duration_ms;
   controller->optical_settle_duration_ms = config->optical_settle_duration_ms;
   controller->last_obstacle_presence_tick_ms = 0U;
@@ -173,6 +201,10 @@ static bool SmartLightController_Step(SmartLightController *controller,
                                       bool ambient_darkness,
                                       bool obstacle_presence)
 {
+  if (controller->state == SMART_LIGHT_STATE_REMOTE_OVERRIDE)
+  {
+    return controller->load_energized;
+  }
   if (controller->state == SMART_LIGHT_STATE_LIGHT_ON)
   {
     /* Light Lockout: ignore ambient_darkness while the load is energized.
@@ -248,6 +280,31 @@ static bool SmartLightController_Step(SmartLightController *controller,
 
   return controller->load_energized;
 }
+static void SmartLightController_SetOverride(SmartLightController *controller,
+                                              SmartLightOverride mode,
+                                              uint32_t now_ms)
+{
+  if (mode == SMART_LIGHT_OVERRIDE_AUTO &&
+      controller->override == SMART_LIGHT_OVERRIDE_AUTO)
+  {
+    return;
+  }
+  bool was_on = controller->load_energized;
+  controller->override = mode;
+  controller->qualified_trigger_event_debounce_progress = 0U;
+  controller->obstacle_presence_assert_debounce_progress = 0U;
+  if (mode == SMART_LIGHT_OVERRIDE_AUTO)
+  {
+    controller->load_energized = false;
+    controller->state = was_on ? SMART_LIGHT_STATE_OPTICAL_SETTLE : SMART_LIGHT_STATE_IDLE;
+    controller->optical_settle_start_tick_ms = now_ms;
+  }
+  else
+  {
+    controller->state = SMART_LIGHT_STATE_REMOTE_OVERRIDE;
+    controller->load_energized = (mode == SMART_LIGHT_OVERRIDE_ON);
+  }
+}
 /* SMART_LIGHT_CONTROLLER_FUNCTIONS_END */
 
 static void IlluminationLoad_ForceSafeOff(void)
@@ -268,6 +325,177 @@ static void IlluminationLoad_SetEnergized(bool energized)
   {
     IlluminationLoad_ForceSafeOff();
   }
+}
+
+static void Bridge_ApplyLoad(uint32_t now)
+{
+  bool energized = g_smart_light_controller.load_energized;
+  if (energized != g_load_energized)
+  {
+    g_load_energized = energized;
+    g_last_relay_switch_tick = now;
+    IlluminationLoad_SetEnergized(energized);
+    if (!energized)
+    {
+      AmbientDarkness_ResetFilter();
+    }
+  }
+}
+
+static void Bridge_Queue(const char *line)
+{
+  /* One pending ACK takes priority over periodic status. */
+  if (!g_bridge_pending || strncmp(line, "ACK,", 4U) == 0)
+  {
+    (void)snprintf(g_bridge_pending_tx, sizeof(g_bridge_pending_tx), "%s", line);
+    g_bridge_pending = true;
+  }
+}
+
+static void Bridge_SendPending(void)
+{
+  if (!g_bridge_tx_busy && g_bridge_pending)
+  {
+    (void)snprintf(g_bridge_tx, sizeof(g_bridge_tx), "%s", g_bridge_pending_tx);
+    g_bridge_pending = false;
+    g_bridge_tx_busy = true;
+    if (HAL_UART_Transmit_IT(&huart1, (uint8_t *)g_bridge_tx,
+                             (uint16_t)strlen(g_bridge_tx)) != HAL_OK)
+    {
+      g_bridge_tx_busy = false;
+    }
+  }
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART1)
+  {
+    g_bridge_tx_busy = false;
+  }
+}
+
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART1)
+  {
+    uint8_t next = (uint8_t)((g_bridge_rx_head + 1U) % sizeof(g_bridge_rx_ring));
+    if (next != g_bridge_rx_tail)
+    {
+      g_bridge_rx_ring[g_bridge_rx_head] = g_bridge_rx_byte;
+      g_bridge_rx_head = next;
+    }
+    else
+    {
+      g_bridge_rx_overflow = true;
+    }
+    (void)HAL_UART_Receive_IT(&huart1, &g_bridge_rx_byte, 1U);
+  }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+  if (huart->Instance == USART1)
+  {
+    (void)HAL_UART_Receive_IT(&huart1, &g_bridge_rx_byte, 1U);
+  }
+}
+
+static void Bridge_ProcessLine(uint32_t now)
+{
+  SmartLightOverride mode;
+  if (strcmp(g_bridge_line, "CMD,PING") == 0)
+  {
+    g_bridge_status_due = true;
+    Bridge_Queue("ACK,CMD,PING\n");
+  }
+  else
+  {
+    if (strcmp(g_bridge_line, "CMD,OV,AUTO") == 0) mode = SMART_LIGHT_OVERRIDE_AUTO;
+    else if (strcmp(g_bridge_line, "CMD,OV,ON") == 0) mode = SMART_LIGHT_OVERRIDE_ON;
+    else if (strcmp(g_bridge_line, "CMD,OV,OFF") == 0) mode = SMART_LIGHT_OVERRIDE_OFF;
+    else return;
+    SmartLightController_SetOverride(&g_smart_light_controller, mode, now);
+    Bridge_ApplyLoad(now);
+    char ack[24];
+    (void)snprintf(ack, sizeof(ack), "ACK,%s\n", g_bridge_line);
+    Bridge_Queue(ack);
+    g_bridge_status_due = true;
+  }
+  g_bridge_seen_traffic = true;
+  g_bridge_last_valid_tick = now;
+}
+
+static void Bridge_Step(uint32_t now)
+{
+  if (g_bridge_rx_overflow)
+  {
+    g_bridge_rx_tail = g_bridge_rx_head;
+    g_bridge_line_length = 0U;
+    g_bridge_discard_line = true;
+    g_bridge_rx_overflow = false;
+  }
+  while (g_bridge_rx_tail != g_bridge_rx_head && !g_bridge_pending)
+  {
+    char c = (char)g_bridge_rx_ring[g_bridge_rx_tail];
+    g_bridge_rx_tail = (uint8_t)((g_bridge_rx_tail + 1U) % sizeof(g_bridge_rx_ring));
+    if (c == '\n')
+    {
+      if (!g_bridge_discard_line && g_bridge_line_length > 0U)
+      {
+        g_bridge_line[g_bridge_line_length] = '\0';
+        Bridge_ProcessLine(now);
+      }
+      g_bridge_line_length = 0U;
+      g_bridge_discard_line = false;
+    }
+    else if (c != '\r' && !g_bridge_discard_line)
+    {
+      if (g_bridge_line_length + 1U < sizeof(g_bridge_line))
+        g_bridge_line[g_bridge_line_length++] = c;
+      else g_bridge_discard_line = true;
+    }
+  }
+  if (g_bridge_seen_traffic &&
+      (now - g_bridge_last_valid_tick >= BRIDGE_HEARTBEAT_TIMEOUT_MS))
+  {
+    g_bridge_seen_traffic = false;
+    if (g_smart_light_controller.override != SMART_LIGHT_OVERRIDE_AUTO)
+    {
+      SmartLightController_SetOverride(&g_smart_light_controller,
+                                        SMART_LIGHT_OVERRIDE_AUTO, now);
+      Bridge_ApplyLoad(now);
+      g_bridge_status_due = true;
+    }
+  }
+  if ((now - g_bridge_last_telemetry_tick >= BRIDGE_TELEMETRY_INTERVAL_MS) ||
+      g_bridge_status_due)
+  {
+    if (!g_bridge_pending)
+    {
+      static const char *states[] = {"IDLE", "LIGHT_ON", "OPTICAL_SETTLE", "REMOTE_OVERRIDE"};
+      static const char *modes[] = {"AUTO", "ON", "OFF"};
+      uint32_t hold = 0U;
+      if (g_smart_light_controller.state == SMART_LIGHT_STATE_LIGHT_ON)
+      {
+        uint32_t elapsed = now - g_smart_light_controller.last_obstacle_presence_tick_ms;
+        if (elapsed < g_smart_light_controller.hold_duration_ms)
+          hold = (g_smart_light_controller.hold_duration_ms - elapsed + 999U) / 1000U;
+      }
+      char status[BRIDGE_TX_CAPACITY];
+      (void)snprintf(status, sizeof(status),
+                     "STAT,STATE=%s,LDR=%u,DARK=%u,IR=%u,HOLD=%lu,LAMP=%u,OV=%s\n",
+                     states[g_smart_light_controller.state], g_ldr_filtered_adc,
+                     g_ambient_darkness_active ? 1U : 0U,
+                     g_obstacle_presence_active ? 1U : 0U,
+                     (unsigned long)hold, g_load_energized ? 1U : 0U,
+                     modes[g_smart_light_controller.override]);
+      Bridge_Queue(status);
+      g_bridge_status_due = false;
+      g_bridge_last_telemetry_tick = now;
+    }
+  }
+  Bridge_SendPending();
 }
 
 /* Read an averaged 12-bit sample from KY-018 LDR on ADC1_IN0 (PA0). */
@@ -381,11 +609,16 @@ static void SmartLight_StepAutomaticActivation(void)
     ambient_darkness = AmbientDarkness_IsObserved();
   }
 
+  SmartLightState previous_state = g_smart_light_controller.state;
   bool desired_load_energized = SmartLightController_Step(
       &g_smart_light_controller,
       now,
       ambient_darkness,
       g_obstacle_presence_active);
+  if (g_smart_light_controller.state != previous_state)
+  {
+    g_bridge_status_due = true;
+  }
 
   if (desired_load_energized != g_load_energized)
   {
@@ -500,6 +733,8 @@ int main(void)
       .obstacle_presence_assert_debounce_count =
           OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT};
   SmartLightController_Init(&g_smart_light_controller, &controller_config);
+  (void)HAL_UART_Receive_IT(&huart1, &g_bridge_rx_byte, 1U);
+  g_bridge_last_telemetry_tick = HAL_GetTick();
   g_last_sensor_poll_tick = HAL_GetTick();
   /* USER CODE END 2 */
 
@@ -510,6 +745,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    Bridge_Step(HAL_GetTick());
     SmartLight_StepAutomaticActivation();
 #if CALIBRATION_TELEMETRY_ENABLED
     CalibrationTelemetry_LogIfDue(HAL_GetTick());

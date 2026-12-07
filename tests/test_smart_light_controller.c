@@ -219,8 +219,31 @@ static bool optical_settle_handles_uint32_tick_wraparound(void)
   return true;
 }
 
+static bool remote_override_returns_through_existing_optical_settle(void)
+{
+  SmartLightController override_controller;
+  SmartLightController_Init(&override_controller, &k_default_config);
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_AUTO, 50U);
+  CHECK(override_controller.state == SMART_LIGHT_STATE_IDLE);
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_ON, 100U);
+  CHECK(override_controller.state == SMART_LIGHT_STATE_REMOTE_OVERRIDE);
+  CHECK(SmartLightController_Step(&override_controller, 150U, false, false));
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_AUTO, 200U);
+  CHECK(override_controller.state == SMART_LIGHT_STATE_OPTICAL_SETTLE);
+  CHECK(!SmartLightController_ShouldEvaluateAmbientDarkness(&override_controller, 1199U));
+  CHECK(SmartLightController_ShouldEvaluateAmbientDarkness(&override_controller, 1200U));
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_OFF, 1300U);
+  SmartLightController_SetOverride(&override_controller, SMART_LIGHT_OVERRIDE_AUTO, 1400U);
+  CHECK(override_controller.state == SMART_LIGHT_STATE_IDLE);
+  return true;
+}
+
 int main(void)
 {
+  if (!remote_override_returns_through_existing_optical_settle())
+  {
+    return 1;
+  }
   if (!qualified_trigger_event_energizes_after_debounce())
   {
     return 1;

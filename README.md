@@ -98,18 +98,18 @@ The firmware runs a non-blocking Finite State Machine using `HAL_GetTick()` for 
        | CMD,OV,AUTO (if OFF)                        | CMD,OV,AUTO (if ON)
        |                                             |
        +-------- +-----------------------------------+----+
-                 | STATE_REMOTE_OVERRIDE [Planned - #13]  | <--- CMD,OV,ON / CMD,OV,OFF
+                 | STATE_REMOTE_OVERRIDE                 | <--- CMD,OV,ON / CMD,OV,OFF
                  +----------------------------------------+
 ```
 
 ### Implemented Local FSM (`Core/Src/main.c`) & Light Lockout
-Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_LIGHT_ON`, `SMART_LIGHT_STATE_OPTICAL_SETTLE`):
+Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_LIGHT_ON`, `SMART_LIGHT_STATE_OPTICAL_SETTLE`, `SMART_LIGHT_STATE_REMOTE_OVERRIDE`):
 - **Normal Boot (`STATE_IDLE`):** The system initializes in `STATE_IDLE` with `PA4` (`RELAY_CTRL`) and `PA5` (`LD2`) forced LOW. Every `50 ms` (`SENSOR_POLL_INTERVAL_MS`), it polls `PA1` (**Obstacle Presence**) and `PA0` (**Ambient Darkness** via 4-sample averaged ADC1 + 3:1 EMA filter with hysteresis). When both conditions hold for `2` consecutive polls (`100 ms`, `TRIGGER_ON_DEBOUNCE_COUNT`), a **Qualified Trigger Event** energizes the load and enters `STATE_LIGHT_ON`.
 - **Light Lockout (`STATE_LIGHT_ON`):** When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicate bright ambient light. While in `STATE_LIGHT_ON`, the system suspends automatic **Ambient Darkness** evaluation (`AmbientDarkness_IsObserved()` is skipped). The load remains governed strictly by the **Hold Duration** (`15000 ms`, `HOLD_DURATION_MS`) and **Obstacle Presence** refresh (requiring `4` consecutive asserted polls, `200 ms`, `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT`, to reject single-poll IR glitches before refreshing).
 - **Post-Off Optical Settling (`STATE_OPTICAL_SETTLE`):** When Hold Duration expires without confirmed Obstacle Presence, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR EMA filter and Ambient Darkness latch (`AmbientDarkness_ResetFilter()`), and enters `STATE_OPTICAL_SETTLE` for `1000 ms` (`OPTICAL_SETTLE_DURATION_MS`). During the initial `200 ms` `RELAY_SWITCH_BLANKING_MS` after turn-off (and at boot), all automatic sensor polling (`PA0` and `PA1`) is paused; for the full `1000 ms` settle window, automatic Ambient Darkness evaluation and trigger accumulation remain suspended (unless optional `CALIBRATION_TELEMETRY_ENABLED` bench logging is explicitly enabled). Once `1000 ms` elapses, the FSM returns to `STATE_IDLE` so a still-dark, still-present obstacle can trigger a fresh activation.
 
-### Remote Override & Fail-Safe (`ADR-0002`, Planned — Issue #13)
-As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md) (`USART1` `PA9`/`PA10` is configured in CubeMX, while the command parser and override state are scheduled for Issue #13):
+### Remote Override & Fail-Safe (`ADR-0002`, Issue #13)
+As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md), `USART1` uses `PA9`/`PA10` at `115200 8N1`:
 - `CMD,OV,ON` or `CMD,OV,OFF` over `USART1` (`115200 8N1`) transitions from any state into `STATE_REMOTE_OVERRIDE`, forcing the illumination load ON or OFF independently of local sensors and Hold Duration; STM32 replies with `ACK,<CMD>` and publishes `STAT,...` telemetry every `500 ms` and on state/override changes.
 - `CMD,OV,AUTO` (or a `10 s` bridge heartbeat timeout without `CMD,PING` / valid traffic, or Wi-Fi/NETPIE disconnect) exits `STATE_REMOTE_OVERRIDE`: returning via `STATE_OPTICAL_SETTLE` when the load was forced ON (preserving **Light Lockout**), or directly to `STATE_IDLE` when forced OFF.
 
