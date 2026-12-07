@@ -104,7 +104,7 @@ The firmware runs a non-blocking Finite State Machine using `HAL_GetTick()` for 
 
 ### Implemented Local FSM (`Core/Src/main.c`) & Light Lockout
 Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_LIGHT_ON`, `SMART_LIGHT_STATE_OPTICAL_SETTLE`, `SMART_LIGHT_STATE_REMOTE_OVERRIDE`):
-- **Normal Boot (`STATE_IDLE`):** The system initializes in `STATE_IDLE` with `PA4` (`RELAY_CTRL`) and `PA5` (`LD2`) forced LOW. Every `50 ms` (`SENSOR_POLL_INTERVAL_MS`), it polls `PA1` (**Obstacle Presence**) and `PA0` (**Ambient Darkness** via 4-sample averaged ADC1 + 3:1 EMA filter with hysteresis). When both conditions hold for `2` consecutive polls (`100 ms`, `TRIGGER_ON_DEBOUNCE_COUNT`), a **Qualified Trigger Event** energizes the load and enters `STATE_LIGHT_ON`.
+- **Normal Boot (`STATE_IDLE`):** The system initializes in `STATE_IDLE` with `PA4` (`RELAY_CTRL`) and `PA5` (`LD2`) forced LOW. `ObstaclePresence_Update()` samples `PA1` (**Obstacle Presence**) every `10 ms` (`IR_POLL_INTERVAL_MS`) through a saturating confidence filter (`IR_CONFIDENCE_MAX = 20U`, `IR_CONFIDENCE_ON_THRESHOLD = 6U`) to reject brief KY-032 dropouts, while the FSM steps every `50 ms` (`SENSOR_POLL_INTERVAL_MS`) evaluating `PA0` (**Ambient Darkness** via 4-sample averaged ADC1 + 3:1 EMA filter with hysteresis) alongside the filtered IR state. When both conditions hold for `2` consecutive `50 ms` polls (`100 ms`, `TRIGGER_ON_DEBOUNCE_COUNT`), a **Qualified Trigger Event** energizes the load and enters `STATE_LIGHT_ON`.
 - **Light Lockout (`STATE_LIGHT_ON`):** When the primary lamp is activated, light reflection can strike the LDR sensor, causing measured illuminance to surge and falsely indicate bright ambient light. While in `STATE_LIGHT_ON`, the system suspends automatic **Ambient Darkness** evaluation (`AmbientDarkness_IsObserved()` is skipped). The load remains governed strictly by the **Hold Duration** (`15000 ms`, `HOLD_DURATION_MS`) and **Obstacle Presence** refresh (requiring `4` consecutive asserted polls, `200 ms`, `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT`, to reject single-poll IR glitches before refreshing).
 - **Post-Off Optical Settling (`STATE_OPTICAL_SETTLE`):** When Hold Duration expires without confirmed Obstacle Presence, the controller de-energizes the illumination load first (`PA4` LOW), resets the LDR EMA filter and Ambient Darkness latch (`AmbientDarkness_ResetFilter()`), and enters `STATE_OPTICAL_SETTLE` for `1000 ms` (`OPTICAL_SETTLE_DURATION_MS`). During the initial `200 ms` `RELAY_SWITCH_BLANKING_MS` after turn-off (and at boot), all automatic sensor polling (`PA0` and `PA1`) is paused; for the full `1000 ms` settle window, automatic Ambient Darkness evaluation and trigger accumulation remain suspended (unless optional `CALIBRATION_TELEMETRY_ENABLED` bench logging is explicitly enabled). Once `1000 ms` elapses, the FSM returns to `STATE_IDLE` so a still-dark, still-present obstacle can trigger a fresh activation.
 
@@ -112,6 +112,10 @@ Currently implemented in firmware (`SMART_LIGHT_STATE_IDLE`, `SMART_LIGHT_STATE_
 As specified in [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md), `USART1` uses `PA9`/`PA10` at `115200 8N1`:
 - `CMD,OV,ON` or `CMD,OV,OFF` over `USART1` (`115200 8N1`) transitions from any state into `STATE_REMOTE_OVERRIDE`, forcing the illumination load ON or OFF independently of local sensors and Hold Duration; STM32 replies with `ACK,<CMD>` and publishes `STAT,...` telemetry every `500 ms` and on state/override changes.
 - `CMD,OV,AUTO` (or a `10 s` bridge heartbeat timeout without `CMD,PING` / valid traffic, or Wi-Fi/NETPIE disconnect) exits `STATE_REMOTE_OVERRIDE`: returning via `STATE_OPTICAL_SETTLE` when the load was forced ON (preserving **Light Lockout**), or directly to `STATE_IDLE` when forced OFF.
+
+### NETPIE 2020 Freeboard Dashboard (`dashboard-config.json`, Issue #15)
+- `dashboard-config.json` exports the Freeboard layout (System & Lamp Status, Sensors, and Remote Override panels) and `Dashboard_screenshot.jpg` captures the verified live dashboard.
+- **Datasource binding note:** The exported JSON contains `"datasources": []` so credentials are not stored in the repository. After importing `dashboard-config.json` into **NETPIE 2020 Freeboard**, attach/bind a device datasource named **`smart-light-esp32`** (with **Shadow Read** and **Publish Message** privileges enabled) so all `#["smart-light-esp32"]["shadow"][...]` widgets and `#["smart-light-esp32"].publishMsg("override", ...)` **Remote Override** buttons (`AUTO`, `ON`, `OFF`) connect to the live ESP32-S3 bridge.
 
 ---
 
@@ -126,9 +130,9 @@ Real-module bench measurements were captured over `USART2` (`115200 8N1`) on the
 
 ### Calibrated Operating Summary
 The full `#define` parameter table, justification, and recorded telemetry are maintained in [docs/calibration-guide.md](docs/calibration-guide.md) (synchronized with [Core/Src/main.c](Core/Src/main.c)):
-- **Ambient Darkness & Hysteresis:** Lower ADC = darker (`LDR_DARK_WHEN_ADC_ABOVE = 0U`); asserts **Ambient Darkness** at filtered ADC `≤ 1500` (`LDR_DARK_THRESHOLD`) and clears above `1750` (`+250` `LDR_HYSTERESIS`).
-- **ADC Filtering & Polling:** `4`-sample ADC averaging (`LDR_SAMPLE_COUNT = 4U`) combined with `3:1` EMA smoothing (`AmbientDarkness_IsObserved()`) on a `50 ms` cadence (`SENSOR_POLL_INTERVAL_MS`).
-- **Debounce Policy:** `2` consecutive `50 ms` polls (`100 ms`) for **Qualified Trigger Event** activation; `4` consecutive `50 ms` polls (`200 ms`) for **Obstacle Presence** Hold Duration refresh.
+- **Ambient Darkness & Hysteresis:** Lower ADC = darker (`LDR_DARK_WHEN_ADC_ABOVE = 0U`); asserts **Ambient Darkness** at filtered ADC `≤ 1800` (`LDR_DARK_THRESHOLD`) and clears above `2050` (`+250` `LDR_HYSTERESIS`).
+- **Sensor Filtering & Polling:** `4`-sample ADC averaging (`LDR_SAMPLE_COUNT = 4U`) with `3:1` EMA smoothing (`AmbientDarkness_IsObserved()`) on a `50 ms` FSM cadence (`SENSOR_POLL_INTERVAL_MS`), paired with `10 ms` `ObstaclePresence_Update()` IR sampling (`IR_POLL_INTERVAL_MS`) using a saturating confidence filter (`IR_CONFIDENCE_MAX = 20U`, `IR_CONFIDENCE_ON_THRESHOLD = 6U`, `+3` on active-LOW / `-1` on HIGH).
+- **Debounce Policy:** Filtered **Obstacle Presence** feeds the `50 ms` FSM poll, requiring `2` consecutive polls (`100 ms`) for **Qualified Trigger Event** activation and `4` consecutive polls (`200 ms`) for **Obstacle Presence** Hold Duration refresh.
 - **Hold Duration & Optical Settle:** `15000 ms` (`15 s`) retriggerable **Hold Duration**, `1000 ms` (`1 s`) post-off **optical settle period** (`> 10×` over `< 100 ms` LDR decay; `5×` over `200 ms` `RELAY_SWITCH_BLANKING_MS`).
 
 ### Calibration Procedure (Summary)
@@ -151,6 +155,8 @@ sensor-based-smart-light/
 ├── AGENTS.md                           # Agent workflow and documentation pointers
 ├── GLOSSARY.md                         # Ubiquitous domain language definitions
 ├── README.md                           # System documentation, wiring, FSM, and calibrated values
+├── dashboard-config.json               # NETPIE 2020 Freeboard dashboard layout (Issue #15)
+├── Dashboard_screenshot.jpg            # Verified live Freeboard dashboard screenshot
 ├── sensor-based-smart-light.ioc        # STM32CubeMX project configuration (NUCLEO-F411RE)
 ├── Core/                               # Application headers, startup assembly, & main.c FSM
 ├── Drivers/                            # ST CMSIS & STM32F4xx HAL drivers
