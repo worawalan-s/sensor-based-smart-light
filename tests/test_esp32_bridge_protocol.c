@@ -190,7 +190,7 @@ static bool ping_and_telemetry_publish_cadence_and_wraparound(void)
   CHECK(Bridge_ParseStatLine(
       "STAT,STATE=IDLE,LDR=355,DARK=1,IR=0,HOLD=0,LAMP=0,OV=AUTO", &b));
 
-  BridgePublishState pub = {false, {0}, 0U};
+  BridgePublishState pub = {0};
 
   /* First telemetry sample publishes immediately. */
   CHECK(Bridge_ShouldPublishTelemetry(&pub, &a, 0U, BRIDGE_PUBLISH_INTERVAL_MS));
