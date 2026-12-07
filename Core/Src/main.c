@@ -73,11 +73,14 @@ typedef struct
  * Ambient Darkness (~330-364 dark vs ~3116-3494 bright), so
  * LDR_DARK_WHEN_ADC_ABOVE is 0U. */
 #define LDR_DARK_WHEN_ADC_ABOVE          0U
-#define LDR_DARK_THRESHOLD               1500U
+#define LDR_DARK_THRESHOLD               1800U
 #define LDR_HYSTERESIS                   250U
 #define LDR_SAMPLE_COUNT                 4U
 #define LDR_ADC_TIMEOUT_MS               10U
 #define SENSOR_POLL_INTERVAL_MS          50U
+#define IR_POLL_INTERVAL_MS              10U
+#define IR_CONFIDENCE_MAX                20U
+#define IR_CONFIDENCE_ON_THRESHOLD       6U
 #define TRIGGER_ON_DEBOUNCE_COUNT        2U
 #define OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT 4U
 #define HOLD_DURATION_MS                 15000U
@@ -110,9 +113,11 @@ UART_HandleTypeDef huart2;
 
 /* USER CODE BEGIN PV */
 static uint32_t g_last_sensor_poll_tick = 0U;
+static uint32_t g_last_ir_poll_tick = 0U;
 static uint32_t g_last_relay_switch_tick = 0U;
 static bool g_ambient_darkness_active = false;
 static bool g_obstacle_presence_active = false;
+static uint8_t g_ir_confidence = 0U;
 static bool g_ldr_filter_initialized = false;
 static uint16_t g_ldr_filtered_adc = 0U;
 static bool g_load_energized = false;
@@ -579,16 +584,48 @@ static bool AmbientDarkness_IsObserved(void)
   return g_ambient_darkness_active;
 }
 
-/* Read KY-032 active infrared sensor (PA1): active-LOW indicates Obstacle Presence. */
-static bool ObstaclePresence_IsObserved(void)
+/* Sample KY-032 active-LOW input (PA1) at 10 ms with a saturating confidence filter
+ * so brief HIGH carrier/comparator dropouts do not break Obstacle Presence. */
+static void ObstaclePresence_Update(uint32_t now)
 {
-  return (HAL_GPIO_ReadPin(IR_OBSTACLE_GPIO_Port, IR_OBSTACLE_Pin) == GPIO_PIN_RESET);
+  if ((now - g_last_ir_poll_tick) < IR_POLL_INTERVAL_MS)
+  {
+    return;
+  }
+  g_last_ir_poll_tick = now;
+
+  if (HAL_GPIO_ReadPin(IR_OBSTACLE_GPIO_Port, IR_OBSTACLE_Pin) == GPIO_PIN_RESET)
+  {
+    if (g_ir_confidence <= (IR_CONFIDENCE_MAX - 3U))
+    {
+      g_ir_confidence += 3U;
+    }
+    else
+    {
+      g_ir_confidence = IR_CONFIDENCE_MAX;
+    }
+  }
+  else if (g_ir_confidence > 0U)
+  {
+    g_ir_confidence--;
+  }
+
+  if (!g_obstacle_presence_active && (g_ir_confidence >= IR_CONFIDENCE_ON_THRESHOLD))
+  {
+    g_obstacle_presence_active = true;
+  }
+  else if (g_obstacle_presence_active && (g_ir_confidence == 0U))
+  {
+    g_obstacle_presence_active = false;
+  }
 }
 
 /* Poll sensors and apply the non-blocking automatic illumination policy. */
 static void SmartLight_StepAutomaticActivation(void)
 {
   uint32_t now = HAL_GetTick();
+  ObstaclePresence_Update(now);
+
   if ((now - g_last_sensor_poll_tick) < SENSOR_POLL_INTERVAL_MS)
   {
     return;
@@ -601,7 +638,6 @@ static void SmartLight_StepAutomaticActivation(void)
     return;
   }
 
-  g_obstacle_presence_active = ObstaclePresence_IsObserved();
   bool ambient_darkness = false;
   if (SmartLightController_ShouldEvaluateAmbientDarkness(
           &g_smart_light_controller, now))
@@ -735,7 +771,8 @@ int main(void)
   SmartLightController_Init(&g_smart_light_controller, &controller_config);
   (void)HAL_UART_Receive_IT(&huart1, &g_bridge_rx_byte, 1U);
   g_bridge_last_telemetry_tick = HAL_GetTick();
-  g_last_sensor_poll_tick = HAL_GetTick();
+  g_last_sensor_poll_tick = g_bridge_last_telemetry_tick;
+  g_last_ir_poll_tick = g_bridge_last_telemetry_tick;
   /* USER CODE END 2 */
 
   /* Infinite loop */

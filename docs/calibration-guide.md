@@ -24,10 +24,12 @@ Measurements were captured over `USART2` (ST-LINK VCP at `115200` baud, `8N1`) u
 | Parameter | Symbol | Value | Justification |
 | :--- | :--- | :--- | :--- |
 | **LDR polarity** | `LDR_DARK_WHEN_ADC_ABOVE` | `0U` | Lower ADC = darker (`~343` dark vs `~3175` bright). |
-| **Ambient Darkness threshold** | `LDR_DARK_THRESHOLD` | `1500U` | Positioned in the wide gap between dark (`330–364`) and bright (`3116–3494`), giving `> 1100` counts margin below dark and `> 1600` counts margin below bright room lighting. |
-| **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Once `DARK=1` (`FILT <= 1500`), illuminance must rise above `1750` (`1500 + 250`) to clear `DARK=0`, preventing chatter near the threshold. |
+| **Ambient Darkness threshold** | `LDR_DARK_THRESHOLD` | `1800U` | Positioned in the wide gap between dark (`330–364`) and bright (`3116–3494`), giving `> 1400` counts margin above dark and `> 1300` counts margin below bright room lighting. |
+| **Hysteresis band** | `LDR_HYSTERESIS` | `250U` | Once `DARK=1` (`FILT <= 1800`), illuminance must rise above `2050` (`1800 + 250`) to clear `DARK=0`, preventing chatter near the threshold. |
 | **ADC oversampling** | `LDR_SAMPLE_COUNT` | `4U` | Averages 4 conversions per 50 ms poll to suppress single-conversion ADC noise. |
-| **Sensor poll interval** | `SENSOR_POLL_INTERVAL_MS` | `50U` (`50 ms`) | Non-blocking `HAL_GetTick()` polling cadence for LDR and IR evaluation. |
+| **Sensor / FSM poll interval** | `SENSOR_POLL_INTERVAL_MS` | `50U` (`50 ms`) | Non-blocking `HAL_GetTick()` polling cadence for LDR evaluation and FSM step updates. |
+| **IR poll interval** | `IR_POLL_INTERVAL_MS` | `10U` (`10 ms`) | Fast non-blocking `ObstaclePresence_Update()` sampling cadence on `PA1` (active-LOW) to track KY-032 presence reliably. |
+| **IR confidence filter** | `IR_CONFIDENCE_MAX` / `IR_CONFIDENCE_ON_THRESHOLD` | `20U` / `6U` | Saturating confidence counter (`+3` on active-LOW up to `20`, `-1` on HIGH; asserts Obstacle Presence at `>= 6`, clears at `0`) so brief KY-032 carrier/comparator dropouts do not break Obstacle Presence. |
 | **Qualified Trigger Event debounce** | `TRIGGER_ON_DEBOUNCE_COUNT` | `2U` (`100 ms`) | Requires 2 consecutive 50 ms polls of simultaneous `DARK=1` and `IR=1` before energizing the load, rejecting single-poll `IR=1` glitches. |
 | **Obstacle Presence refresh debounce** | `OBSTACLE_PRESENCE_ASSERT_DEBOUNCE_COUNT` | `4U` (`200 ms`) | Requires 4 consecutive 50 ms `IR=1` polls to refresh Hold Duration during `STATE_LIGHT_ON`, ignoring brief noise flickers. |
 | **Hold Duration** | `HOLD_DURATION_MS` | `15000U` (`15 s`) | Confirmed in log (`t=1132220` to `t=1147426` with last refresh around `t=1132426`). |
