@@ -168,6 +168,7 @@ sensor-based-smart-light/
 │   │   ├── 0001-target-nucleo-f411re.md
 │   │   └── 0002-esp32-s3-wifi-bridge-uart.md
 │   ├── calibration-guide.md            # Issue #6 real-module measurements & calibration procedure
+│   ├── acceptance-demo.md              # Issue #7 low-voltage end-to-end acceptance test report
 │   └── team-work-plan.md               # 3-person phases, ownership, and workflow
 ├── scripts/ci/                         # CI artifact and firmware syntax/cppcheck scripts
 └── tests/                              # Host C11 tests (SmartLightController FSM & ESP32 bridge)
@@ -200,6 +201,7 @@ sensor-based-smart-light/
 ## 📚 References & Decisions
 - Domain Glossary: [GLOSSARY.md](GLOSSARY.md)
 - Sensor Calibration Report & Procedure: [docs/calibration-guide.md](docs/calibration-guide.md)
+- Low-Voltage Acceptance Demonstration Report: [docs/acceptance-demo.md](docs/acceptance-demo.md)
 - Architectural Decision Records:
   - [docs/adr/0001-target-nucleo-f411re.md](docs/adr/0001-target-nucleo-f411re.md)
   - [docs/adr/0002-esp32-s3-wifi-bridge-uart.md](docs/adr/0002-esp32-s3-wifi-bridge-uart.md)
